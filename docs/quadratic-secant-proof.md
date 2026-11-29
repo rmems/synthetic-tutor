@@ -12,8 +12,9 @@ cargo test --locked -p tutor-generate --test quadratic_secant_proof -- --include
 
 The verifier only needs Julia's standard runtime. Set `JULIA_EXE` to its
 executable if it is not already on your PATH. GitHub Actions runs the same
-command in the Rust ↔ Julia bridge job after its existing tests. Nothing runs a model, writes
-training data, or adds secant to the production generator registry.
+command after the existing Rust ↔ Julia bridge tests, even if they fail,
+provided Julia and the bridge build are ready. The proof uses only local
+numeric fixtures and the Julia runtime.
 
 The Rust fixture draws seeded nondegenerate quadratics and builds four
 shrinking nonzero steps on each side. Each slope and its absolute error are

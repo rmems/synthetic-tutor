@@ -60,8 +60,12 @@ jobs:
         with:
           version: "1.13"
       - uses: julia-actions/cache@9353db09a0f2bbbdec6f41791918c75d37391b36 # v3.5.0
-      - run: julia --project=math-julia -e 'using Pkg; Pkg.instantiate(); Pkg.precompile()'
-      - run: cargo build --locked -p tutor-verify --tests
+      - name: Prepare Julia project
+        id: julia_project
+        run: julia --project=math-julia -e 'using Pkg; Pkg.instantiate(); Pkg.precompile()'
+      - name: Build bridge tests
+        id: bridge_build
+        run: cargo build --locked -p tutor-verify --tests
       - name: Start worker and run bridge tests
         run: |
           julia --project=math-julia math-julia/bin/serve.jl > worker.log 2>&1 &
@@ -71,4 +75,5 @@ jobs:
           cargo test --locked -p tutor-verify --test julia_bridge -- --ignored
           cargo test --locked -p tutor-generate --test pilot_smoke -- --ignored
       - name: Check the quadratic secant proof against Julia
+        if: ${{ !cancelled() && steps.julia_project.outcome == 'success' && steps.bridge_build.outcome == 'success' }}
         run: cargo test --locked -p tutor-generate --test quadratic_secant_proof -- --include-ignored
