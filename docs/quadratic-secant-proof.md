@@ -1,4 +1,4 @@
-# Quadratic secant slopes: local proof
+# Quadratic secant slope proof
 
 This is the next proof step for the
 [derivative-definition slice (#15)](https://github.com/rmems/AI-ML-SWE-synthetic-tutor/issues/15),
@@ -11,7 +11,8 @@ cargo test --locked -p tutor-generate --test quadratic_secant_proof -- --include
 ```
 
 The verifier only needs Julia's standard runtime. Set `JULIA_EXE` to its
-executable if it is not already on your PATH. Nothing runs a model, writes
+executable if it is not already on your PATH. GitHub Actions runs the same
+command in the Rust ↔ Julia bridge job after its existing tests. Nothing runs a model, writes
 training data, or adds secant to the production generator registry.
 
 The Rust fixture draws seeded nondegenerate quadratics and builds four
