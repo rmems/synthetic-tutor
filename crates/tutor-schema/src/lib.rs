@@ -11,6 +11,7 @@ use thiserror::Error;
 
 mod dialogue;
 mod student;
+mod teacher;
 
 pub use dialogue::{
     DIALOGUE_SCHEMA_VERSION, DialogueProvenance, DialogueRow, MAX_HINT_LEVEL, NamedVersion, Role,
@@ -21,6 +22,8 @@ pub use student::{
     StudentAttempt, StudentAttemptProvenance, StudentLevel, StudentProfile, SurfaceStyle,
     TeacherId, TeacherVariety, TeacherVarietyStatus, student_attempt_json_schema,
 };
+
+pub use teacher::{HyperagentModel, TeacherProvenance};
 
 /// Current `schema_version` of [`Problem`].
 pub const PROBLEM_SCHEMA_VERSION: u32 = 1;
@@ -844,3 +847,6 @@ fn validate_step(i: usize, step: &Step) -> Result<(), SchemaError> {
     }
     Ok(())
 }
+
+/// Artifact kind for a teacher candidate kept outside the release row format.
+pub const QUARANTINED_TEACHER_CANDIDATE: &str = "hyperagent_quarantined_candidate_v1";

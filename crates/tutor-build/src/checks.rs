@@ -80,19 +80,8 @@ pub fn check(
             return Err(fail("invalid_json", format!("not JSON: {error}"), None));
         }
     };
-    // Pass one: the generated JSON Schema (shape and field types).
-    let errors: Vec<String> = validator
-        .iter_errors(&value)
-        .map(|error| error.to_string())
-        .collect();
-    if !errors.is_empty() {
-        let detail = errors
-            .iter()
-            .take(5)
-            .cloned()
-            .collect::<Vec<_>>()
-            .join("; ");
-        return Err(fail("schema_shape", detail, Some(value)));
+    if let Err((code, detail)) = check_row_shape(validator, &value) {
+        return Err(fail(code, detail, Some(value)));
     }
     // Pass two: policy constraints on the raw text (a `Value` hides
     // duplicate fields), exactly as `tutor-validate` does.
@@ -124,12 +113,40 @@ pub fn check(
     })
 }
 
+fn check_row_shape(
+    validator: &jsonschema::Validator,
+    value: &serde_json::Value,
+) -> Result<(), (&'static str, String)> {
+    if value["kind"] == tutor_schema::QUARANTINED_TEACHER_CANDIDATE {
+        return Err((
+            "teacher_admission_blocked",
+            "quarantined teacher artifact is ineligible for release".to_owned(),
+        ));
+    }
+    let errors: Vec<_> = validator
+        .iter_errors(value)
+        .take(5)
+        .map(|error| error.to_string())
+        .collect();
+    if !errors.is_empty() {
+        return Err(("schema_shape", errors.join("; ")));
+    }
+    Ok(())
+}
+
 /// Provenance and grounding rules: no row ships without full provenance.
 fn check_provenance(
     row: &DialogueRow,
     problems_given: bool,
     problem: Option<&Problem>,
 ) -> Result<(), (&'static str, String)> {
+    if row.provenance.teacher_source.is_some() {
+        return Err((
+            "teacher_admission_blocked",
+            "teacher contribution lacks cleared model-specific rights for training and export"
+                .to_owned(),
+        ));
+    }
     // Mock readiness candidates remain ineligible even if their outer envelope
     // is removed. No configuration/approval flag can promote mock wording.
     if row

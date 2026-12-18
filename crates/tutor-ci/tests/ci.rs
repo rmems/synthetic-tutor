@@ -161,7 +161,9 @@ fn rights_gate_passes_teacherless_rows_without_registry() {
 
 #[test]
 fn rights_gate_accepts_allowed_teacher_citations() {
-    let (registry, row) = write_teacher_fixture(Teacher("deepseek_v41_flash"));
+    let (registry, row) = write_teacher_fixture(Teacher(
+        "DeepSeek V4.1 Flash via DeepSeek Open Platform API",
+    ));
     let report = rights_gate(&registry, &[row]).expect("allowed teacher passes");
     assert_eq!(report.citations, 1);
 }
@@ -170,7 +172,9 @@ fn rights_gate_accepts_allowed_teacher_citations() {
 fn rights_gate_fails_closed_when_registry_is_absent() {
     let row = write_temp(
         FixtureKind::Json,
-        &teacher_row_json(Teacher("deepseek_v41_flash")),
+        &teacher_row_json(Teacher(
+            "DeepSeek V4.1 Flash via DeepSeek Open Platform API",
+        )),
     );
     let missing = temp_path(FixtureKind::Md);
     let errors = rights_gate(&missing, &[row]).expect_err("citation without registry fails");
@@ -182,36 +186,65 @@ fn rights_gate_fails_closed_when_registry_is_absent() {
 }
 
 #[test]
-fn rights_gate_rejects_parked_or_unregistered_teacher() {
+fn rights_gate_rejects_unregistered_teacher() {
     assert_teacher_rejected(TeacherRejection {
         teacher: Teacher("nemotron_3_ultra_550b_a55b"),
-        context: "parked teacher fails",
+        context: "unlisted teacher fails",
         expected_error: "has no allowed entry",
     });
 }
 
 #[test]
-fn rights_gate_accepts_mimo_exact_checkpoint_with_revision() {
-    let (registry, row) = write_teacher_fixture(Teacher(
-        "XiaomiMiMo/MiMo-V2.6-Flash-RL@f657ba2f7d24c9adc5730675baaa2d34de878a49",
-    ));
-    let report = rights_gate(&registry, &[row]).expect("pinned checkpoint passes");
-    assert_eq!(report.citations, 1);
+fn generation_spec_rejects_removed_unlisted_and_pending_sources() {
+    let registry = write_temp(FixtureKind::Md, RIGHTS);
+    let cases = [
+        serde_json::json!("MiMo V2.6 Flash"),
+        serde_json::json!("XiaomiMiMo/MiMo-V2.6-Flash-RL@f657ba2f7d24c9adc5730675baaa2d34de878a49"),
+        serde_json::json!("Unlisted source"),
+        serde_json::json!("DeepSeek V4.1 Flash"),
+        serde_json::json!({"channel": "hyperagent", "model": "DeepSeek V4.1 Flash"}),
+        serde_json::json!({"channel": "hyperagent", "model": "DeepSeek V4.1 Flash via DeepSeek Open Platform API"}),
+        serde_json::json!({"route": "openrouter", "model": "deepseek/deepseek-v4.1-flash-1017"}),
+    ];
+    for teacher in cases {
+        let spec = serde_json::json!({"family": "test-generation-spec", "teacher": teacher});
+        let file = write_temp(FixtureKind::Json, &spec.to_string());
+        assert!(rights_gate(&registry, &[file]).is_err(), "{spec}");
+    }
 }
 
 #[test]
-fn rights_gate_rejects_mimo_bare_or_mismatched_revision() {
-    for teacher in [
-        "XiaomiMiMo/MiMo-V2.6-Flash-RL",
-        "XiaomiMiMo/MiMo-V2.6-Flash-RL@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    ]
-    .into_iter()
-    {
-        let (registry, row) = write_teacher_fixture(Teacher(teacher));
-        assert!(
-            rights_gate(&registry, &[row]).is_err(),
-            "{teacher} must not pass the checkpoint-pinned gate"
-        );
+fn rights_gate_checks_routes_only_when_attached_to_teacher_citations() {
+    let registry = write_temp(FixtureKind::Md, RIGHTS);
+    let model = "DeepSeek V4.1 Flash via DeepSeek Open Platform API";
+    for (record, allowed) in [
+        (
+            serde_json::json!({"teacher": {"model": model, "route": {"name": "openrouter"}}}),
+            false,
+        ),
+        (
+            serde_json::json!({"teacher": model, "channel": ["hyperagent"]}),
+            false,
+        ),
+        (
+            serde_json::json!({"teacher": model, "route": "unlisted"}),
+            false,
+        ),
+        (
+            serde_json::json!({"teacher": model, "route": "deepseek_api"}),
+            true,
+        ),
+        (
+            serde_json::json!({"teacher": model, "metadata": {"route": "openrouter"}}),
+            true,
+        ),
+        (
+            serde_json::json!({"channel": "hyperagent", "route": "openrouter"}),
+            true,
+        ),
+    ] {
+        let file = write_temp(FixtureKind::Json, &record.to_string());
+        assert_eq!(rights_gate(&registry, &[file]).is_ok(), allowed, "{record}");
     }
 }
 
@@ -219,7 +252,9 @@ fn rights_gate_rejects_mimo_bare_or_mismatched_revision() {
 fn rights_gate_rejects_allowed_heading_without_terms_evidence() {
     let row = write_temp(
         FixtureKind::Json,
-        &teacher_row_json(Teacher("deepseek_v41_flash")),
+        &teacher_row_json(Teacher(
+            "DeepSeek V4.1 Flash via DeepSeek Open Platform API",
+        )),
     );
     let missing_evidence = RIGHTS.replacen("Snapshot pinned 2026-11-24.", "", 1);
     let registry = write_temp(FixtureKind::Md, &missing_evidence);

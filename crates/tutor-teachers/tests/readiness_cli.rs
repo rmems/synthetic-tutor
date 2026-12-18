@@ -610,3 +610,22 @@ fn replay_rejects_mismatches_invalid_wording_and_approval_claims() {
         );
     }
 }
+
+#[test]
+fn hyperagent_cli_rejects_unlisted_model_before_reading_inputs() {
+    let result = cli(&[
+        "export-task-pack",
+        "--model",
+        "MiMo V2.6 Flash",
+        "--problem",
+        "missing-problem.json",
+        "--attempt-spec",
+        "missing-spec.json",
+        "--dialogue",
+        "missing-dialogue.json",
+        "--out",
+        "unused-task-pack.json",
+    ]);
+    assert_eq!(result.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("select one exact Hyperagent model"));
+}

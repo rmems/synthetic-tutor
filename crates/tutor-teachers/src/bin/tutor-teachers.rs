@@ -4,7 +4,8 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use tutor_teachers::{
-    Error, TeacherConfig, mock_smoke, prepare_request, replay_response, synthetic_response,
+    BaselinePaths, Error, TeacherConfig, export_task_pack, import_task_pack, mock_smoke,
+    prepare_request, replay_response, synthetic_response,
 };
 
 #[derive(Parser)]
@@ -19,6 +20,30 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Export an unsent direct-Hyperagent wording task pack.
+    ExportTaskPack {
+        #[arg(long)]
+        model: String,
+        #[arg(long)]
+        problem: PathBuf,
+        #[arg(long)]
+        attempt_spec: PathBuf,
+        #[arg(long)]
+        dialogue: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Validate original direct-Hyperagent files and quarantine the candidate.
+    ImportTaskPack {
+        #[arg(long)]
+        task_pack: PathBuf,
+        #[arg(long)]
+        artifact: PathBuf,
+        #[arg(long)]
+        manifest: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+    },
     /// Emit an unsent, versioned fixture request for a later Hermes-owned call.
     PrepareRequest {
         #[arg(long)]
@@ -62,13 +87,52 @@ fn read_config(path: &std::path::Path) -> Result<TeacherConfig, Error> {
     TeacherConfig::from_json(&std::fs::read_to_string(path)?)
 }
 
+fn read_optional_config(path: Option<PathBuf>) -> Result<TeacherConfig, Error> {
+    Ok(path
+        .as_deref()
+        .map(read_config)
+        .transpose()?
+        .unwrap_or_default())
+}
+
+fn print_report(report: &serde_json::Value) -> Result<(), Error> {
+    println!("{}", serde_json::to_string_pretty(report)?);
+    Ok(())
+}
+
 fn run() -> Result<ExitCode, Error> {
     match Cli::parse().command {
+        Command::ExportTaskPack {
+            model,
+            problem,
+            attempt_spec,
+            dialogue,
+            out,
+        } => {
+            let model = serde_json::from_value(serde_json::Value::String(model))
+                .map_err(|_| "select one exact Hyperagent model label from docs/rights.md")?;
+            export_task_pack(
+                model,
+                BaselinePaths {
+                    problem: &problem,
+                    attempt_spec: &attempt_spec,
+                    dialogue: &dialogue,
+                },
+                &out,
+            )?;
+        }
+        Command::ImportTaskPack {
+            task_pack,
+            artifact,
+            manifest,
+            out,
+        } => {
+            let report = import_task_pack(&task_pack, &artifact, &manifest, &out)?;
+            print_report(&report)?;
+            return Ok(ExitCode::from(2));
+        }
         Command::PrepareRequest { config, out } => {
-            let config = config
-                .map(|path| read_config(&path))
-                .transpose()?
-                .unwrap_or_default();
+            let config = read_optional_config(config)?;
             prepare_request(&config, &out)?;
             println!(
                 "Unsent request prepared. Provider contact requires rights evidence and explicit approval."
@@ -80,21 +144,12 @@ fn run() -> Result<ExitCode, Error> {
             response,
             out,
         } => {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&replay_response(&request, &response, &out)?)?
-            );
+            print_report(&replay_response(&request, &response, &out)?)?;
             return Ok(ExitCode::from(2));
         }
         Command::MockSmoke { config, out } => {
-            let config = config
-                .map(|path| read_config(&path))
-                .transpose()?
-                .unwrap_or_default();
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&mock_smoke(&config, &out)?)?
-            );
+            let config = read_optional_config(config)?;
+            print_report(&mock_smoke(&config, &out)?)?;
         }
         Command::CheckConfig { config } => {
             read_config(&config)?;

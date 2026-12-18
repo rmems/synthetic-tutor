@@ -24,7 +24,8 @@ pub const SIMULATOR_NAME: &str = "synthetic-student-simulator";
 pub const SIMULATOR_VERSION: u32 = 3;
 
 /// Explicit inputs for one attempt. `None` profile fields are drawn from `seed`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct AttemptSpec {
     /// Attempt-generation seed.
     pub seed: u64,
@@ -43,6 +44,7 @@ pub struct AttemptSpec {
     /// Request teacher surface variety. Teacher lanes are deliberately not
     /// wired here; `true` fails closed rather than silently mislabeling
     /// procedural output as teacher-varied.
+    #[serde(default)]
     pub teacher_variety: bool,
 }
 
@@ -1334,6 +1336,7 @@ mod tests {
                 },
             ],
             provenance: DialogueProvenance {
+                teacher_source: None,
                 source: RowSource::Generated,
                 taxonomy_version: TAXONOMY_VERSION,
                 generator: Some(NamedVersion {

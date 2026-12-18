@@ -165,13 +165,13 @@ pub enum TeacherVarietyStatus {
     Applied,
 }
 
-/// Teachers named by the rights registry.
+/// Historical teacher IDs retained for decoding older attempt artifacts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TeacherId {
     /// DeepSeek V4.1 Flash.
     DeepseekV41Flash,
-    /// MiMo V2.6 Flash at the pinned rights-registry revision.
+    /// Legacy MiMo V2.6 Flash ID. Removed from the roster on 2026-11-27.
     MimoV26Flash,
 }
 

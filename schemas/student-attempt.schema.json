@@ -329,7 +329,7 @@
       ]
     },
     "TeacherId": {
-      "description": "Teachers named by the rights registry.",
+      "description": "Historical teacher IDs retained for decoding older attempt artifacts.",
       "oneOf": [
         {
           "const": "deepseek_v41_flash",
@@ -338,7 +338,7 @@
         },
         {
           "const": "mimo_v26_flash",
-          "description": "MiMo V2.6 Flash at the pinned rights-registry revision.",
+          "description": "Legacy MiMo V2.6 Flash ID. Removed from the roster on 2026-11-27.",
           "type": "string"
         }
       ]
