@@ -500,31 +500,39 @@ fn collect_teacher_value(
             value: teacher.clone(),
         })),
         Value::Null => {}
-        Value::Object(map) => {
-            for key in ["channel", "route"] {
-                if let Some(route) = map.get(key) {
-                    check_teacher_route(route, &format!("{json_path}/{key}"), out);
-                }
-            }
-            let mut found = false;
-            for key in ["id", "name", "model", "checkpoint"] {
-                if let Some(Value::String(teacher)) = map.get(key) {
-                    found = true;
-                    out.push(Ok(TeacherCitation {
-                        json_path: format!("{json_path}/{key}"),
-                        value: teacher.clone(),
-                    }));
-                }
-            }
-            if !found {
-                out.push(Err(format!(
-                    "{json_path}: teacher object must name an id, name, model, or checkpoint"
-                )));
-            }
-        }
+        Value::Object(map) => collect_teacher_object(map, json_path, out),
         _ => out.push(Err(format!(
             "{json_path}: teacher citation must be a string or object"
         ))),
+    }
+}
+
+fn collect_teacher_object(
+    map: &serde_json::Map<String, Value>,
+    json_path: &str,
+    out: &mut Vec<Result<TeacherCitation, String>>,
+) {
+    let routes = ["channel", "route"]
+        .into_iter()
+        .filter_map(|key| map.get(key).map(|route| (key, route)));
+    for (key, route) in routes {
+        check_teacher_route(route, &format!("{json_path}/{key}"), out);
+    }
+
+    let mut identities = ["id", "name", "model", "checkpoint"]
+        .into_iter()
+        .filter_map(|key| Some((key, map.get(key)?.as_str()?)))
+        .peekable();
+    if identities.peek().is_none() {
+        out.push(Err(format!(
+            "{json_path}: teacher object must name an id, name, model, or checkpoint"
+        )));
+    }
+    for (key, teacher) in identities {
+        out.push(Ok(TeacherCitation {
+            json_path: format!("{json_path}/{key}"),
+            value: teacher.to_owned(),
+        }));
     }
 }
 

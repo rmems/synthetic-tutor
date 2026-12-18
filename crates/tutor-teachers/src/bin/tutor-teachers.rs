@@ -87,6 +87,19 @@ fn read_config(path: &std::path::Path) -> Result<TeacherConfig, Error> {
     TeacherConfig::from_json(&std::fs::read_to_string(path)?)
 }
 
+fn read_optional_config(path: Option<PathBuf>) -> Result<TeacherConfig, Error> {
+    Ok(path
+        .as_deref()
+        .map(read_config)
+        .transpose()?
+        .unwrap_or_default())
+}
+
+fn print_report(report: &serde_json::Value) -> Result<(), Error> {
+    println!("{}", serde_json::to_string_pretty(report)?);
+    Ok(())
+}
+
 fn run() -> Result<ExitCode, Error> {
     match Cli::parse().command {
         Command::ExportTaskPack {
@@ -115,14 +128,11 @@ fn run() -> Result<ExitCode, Error> {
             out,
         } => {
             let report = import_task_pack(&task_pack, &artifact, &manifest, &out)?;
-            println!("{}", serde_json::to_string_pretty(&report)?);
+            print_report(&report)?;
             return Ok(ExitCode::from(2));
         }
         Command::PrepareRequest { config, out } => {
-            let config = config
-                .map(|path| read_config(&path))
-                .transpose()?
-                .unwrap_or_default();
+            let config = read_optional_config(config)?;
             prepare_request(&config, &out)?;
             println!(
                 "Unsent request prepared. Provider contact requires rights evidence and explicit approval."
@@ -134,21 +144,12 @@ fn run() -> Result<ExitCode, Error> {
             response,
             out,
         } => {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&replay_response(&request, &response, &out)?)?
-            );
+            print_report(&replay_response(&request, &response, &out)?)?;
             return Ok(ExitCode::from(2));
         }
         Command::MockSmoke { config, out } => {
-            let config = config
-                .map(|path| read_config(&path))
-                .transpose()?
-                .unwrap_or_default();
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&mock_smoke(&config, &out)?)?
-            );
+            let config = read_optional_config(config)?;
+            print_report(&mock_smoke(&config, &out)?)?;
         }
         Command::CheckConfig { config } => {
             read_config(&config)?;
