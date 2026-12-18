@@ -11,6 +11,7 @@ use thiserror::Error;
 
 mod dialogue;
 mod student;
+mod teacher;
 
 pub use dialogue::{
     DIALOGUE_SCHEMA_VERSION, DialogueProvenance, DialogueRow, MAX_HINT_LEVEL, NamedVersion, Role,
@@ -21,6 +22,8 @@ pub use student::{
     StudentAttempt, StudentAttemptProvenance, StudentLevel, StudentProfile, SurfaceStyle,
     TeacherId, TeacherVariety, TeacherVarietyStatus, student_attempt_json_schema,
 };
+
+pub use teacher::{HyperagentModel, TeacherProvenance};
 
 /// Current `schema_version` of [`Problem`].
 pub const PROBLEM_SCHEMA_VERSION: u32 = 1;

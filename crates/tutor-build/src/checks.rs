@@ -130,6 +130,13 @@ fn check_provenance(
     problems_given: bool,
     problem: Option<&Problem>,
 ) -> Result<(), (&'static str, String)> {
+    if row.provenance.teacher_source.is_some() {
+        return Err((
+            "teacher_admission_blocked",
+            "teacher contribution lacks cleared model-specific rights for training and export"
+                .to_owned(),
+        ));
+    }
     // Mock readiness candidates remain ineligible even if their outer envelope
     // is removed. No configuration/approval flag can promote mock wording.
     if row

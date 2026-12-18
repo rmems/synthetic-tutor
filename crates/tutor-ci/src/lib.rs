@@ -455,6 +455,14 @@ fn collect_direct_teacher_citation(
     match key {
         "teacher" | "teacher_id" => collect_teacher_value(child, child_path, out),
         "teachers" => collect_teacher_list(child, child_path, out),
+        "teacher_source" if !child.is_null() => out.push(Err(format!(
+            "{child_path}: teacher contribution lacks allowed channel-specific rights"
+        ))),
+        "channel" | "route" if matches!(child.as_str(), Some("hyperagent" | "openrouter")) => {
+            out.push(Err(format!(
+                "{child_path}: channel is pending in the rights registry"
+            )));
+        }
         _ => {}
     }
 }

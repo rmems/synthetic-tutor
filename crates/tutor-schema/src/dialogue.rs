@@ -155,6 +155,9 @@ pub struct DialogueProvenance {
     /// Generator identity for `generated` rows. Absent on `hand_written` rows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generator: Option<NamedVersion>,
+    /// Teacher contribution and evidence, when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub teacher_source: Option<crate::TeacherProvenance>,
 }
 
 /// Whether a row was written by hand or produced by the pipeline.

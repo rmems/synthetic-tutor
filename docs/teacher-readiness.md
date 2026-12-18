@@ -1,10 +1,62 @@
-# Offline teacher readiness for Hermes
+# Offline teacher readiness
 
-Hermes is the command runner; DeepSeek through OpenRouter is the intended teacher
-route. This slice proves
-local candidate drafting, a file request/response handoff and validation. Hermes
-can own a later provider call; this repo requires no direct network adapter for
-that handoff. It does **not** approve provider rights. RM-2500 remains a gate.
+Direct Hyperagent is the primary dialogue-surface channel. The existing
+Hermes/OpenRouter exact-1017 handoff is the pending reference/fallback.
+[The rights registry](rights.md) tracks clearance separately per model and
+channel.
+
+## Direct Hyperagent task packs
+
+Use an existing verified `problem.json`, a procedural correction
+`dialogue.json`, and the simulator settings in `attempt-spec.json`. The settings
+use `AttemptSpec` fields, with `seed` required and optional `correct`,
+`misconception`, `level`, `persistence`, and `surface_style`. Export replays
+the simulator and checks the dialogue's student turns and misconception
+against it. The simulator rechecks the problem before replaying the attempt.
+
+```sh
+cargo run --offline --locked -p tutor-teachers -- export-task-pack \
+  --model 'DeepSeek V4.1 Flash' --problem problem.json \
+  --attempt-spec attempt-spec.json --dialogue dialogue.json --out task-pack.json
+```
+
+Each pack binds one row to one exact displayed model and `channel: hyperagent`.
+The task allows wording changes only to the listed diagnosis and lower-level
+hint turns. The problem, answer, student turns, misconception and closing
+turn are fixed. Export prepares a local file for review.
+
+For an already-recorded artifact, keep the exact returned JSON bytes as
+`returned-artifact.json`. Its fields are `version` (1), `channel`, `model`,
+`task_pack_sha256`, and `replacements`. Each eligible turn appears once with
+`turn_index` and `content`. Record the actual observed selection in
+`import-manifest.json` using these fields:
+
+| Field | Value |
+| --- | --- |
+| `version` | `1` |
+| `channel` | `hyperagent` |
+| `model` | One exact displayed model label, matching the task pack and artifact |
+| `task_pack_sha256` | SHA-256 of the original task pack bytes |
+| `artifact_sha256` | SHA-256 of the original returned artifact bytes |
+| `recorded_at` | Recorded timestamp, preferably UTC ISO 8601 |
+| `thread_id`, `run_id` | Observed identifiers, omitted when unavailable |
+
+```sh
+cargo run --offline --locked -p tutor-teachers -- import-task-pack \
+  --task-pack task-pack.json --artifact returned-artifact.json \
+  --manifest import-manifest.json --out quarantine
+```
+
+Files are bounded at 64 KiB. Import checks exact selection and byte hashes,
+replays the procedural baseline, checks allowed turn edits and saves all
+three original files plus the candidate and report. Exit code 2 means the
+import succeeded and the candidate remains quarantined. Row provenance
+retains the channel, model, recorded timestamp, available thread/run IDs,
+artifact hashes and rights references. The assembler keeps this evidence in
+its rejection output and excludes the candidate from train, validation and
+test exports. Keep each model and channel in separate batches. Hashes bind
+the files to the report. Provider identity, the reported selection and
+meaning preservation still require independent evidence or review.
 
 ## Run from Hermes
 
@@ -79,8 +131,7 @@ to `mock-smoke` fails before output creation; it never silently falls back to mo
 
 Before any future live call/run: resolve RM-2500 with reproducible terms
 snapshots and exact model/route/vendor pins, approve the generation spec and the
-run. Training/export additionally need a release schema that carries and enforces
-teacher rights provenance; the current schema/assembler cannot admit teacher rows.
+run. Training and release export stay blocked until the exact route is cleared.
 This pilot selects OpenRouter explicitly; it does not change `docs/rights.md` or
 grant the selected route permission to generate training data.
 This slice makes no claim that current terms permit a provider or route. It does
@@ -223,8 +274,7 @@ admission rejection. Synthetic responses permanently retain the row generator
 after extraction. Recorded responses use `deferred_teacher_surface` and
 `teacher_admission_blocked`. Both remain ineligible for release assembly. Missing rights
 evidence or run approval cannot be supplied as a response flag; such fields are
-rejected, and there is no admission override. Even a valid recorded response
-remains blocked until the release provenance support lands in its own scope.
+rejected, and there is no admission override. Even a valid recorded response stays blocked pending exact route clearance.
 
 The full RM-2503 pilot still needs complete topic coverage, native Rust/Julia
 generation/verification, release assembly, held-out checks, review evidence and

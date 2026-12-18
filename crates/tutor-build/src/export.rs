@@ -4,9 +4,8 @@
 //! chat roles (`system` → `system`, `student` → `user`, `tutor` →
 //! `assistant`), and `provenance` carries every field issue #8 requires —
 //! problem id, generator name + version, seed / parameters, the taxonomy id
-//! (or `"none"`), teacher id + rights entry (both `"none"` in this slice:
-//! the dialogue schema has no teacher field yet and no teacher lane is
-//! wired), the verification method + result, and the QA status.
+//! (or `"none"`), teacher id, rights entry and any recorded teacher evidence,
+//! the verification method + result, and the QA status.
 //!
 //! Turn-level policy metadata (`kind`, `hint_level`,
 //! `reveals_final_answer`) is not emitted: the exported file is the training
@@ -15,7 +14,7 @@
 
 use serde::Serialize;
 
-use tutor_schema::{NamedVersion, Role, RowSource, RowType};
+use tutor_schema::{NamedVersion, Role, RowSource, RowType, TeacherProvenance};
 
 use crate::{checks::CheckedRow, dedup::Fingerprinted, splits::Split};
 
@@ -67,12 +66,14 @@ pub struct ExportProvenance {
     /// confirmation row.
     pub taxonomy_id: String,
     /// Teacher model ID when a model generated part of the row, else
-    /// `"none"`. Dialogue schema v1 has no teacher field and no teacher
-    /// lane is wired, so this is always `"none"` in this slice.
+    /// `"none"` when no teacher contributed.
     pub teacher_id: String,
     /// Rights-registry entry permitting training use of the teacher's
     /// output, or `"none"` when no teacher contributed.
     pub rights_entry: String,
+    /// Exact channel, model and artifact evidence when a teacher contributed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub teacher_source: Option<TeacherProvenance>,
     /// How the answer was checked, and the pass/fail record.
     pub verification: VerificationRecord,
     /// `unreviewed`, `sampled_and_passed`, or `human_reviewed`. Only `gold`
@@ -178,6 +179,7 @@ fn provenance(row: &CheckedRow) -> ExportProvenance {
         taxonomy_id: taxonomy_id(row),
         teacher_id: "none".to_owned(),
         rights_entry: "none".to_owned(),
+        teacher_source: row.row.provenance.teacher_source.clone(),
         verification,
         qa_status,
     }

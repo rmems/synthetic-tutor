@@ -11,7 +11,7 @@ use tutor_schema::{DialogueRow, Problem};
 use crate::{Error, Provider, TeacherConfig, json_sha256, sha256, smoke};
 
 const VERSION: u32 = 2;
-const LIMIT: u64 = 64 * 1024;
+pub(crate) const LIMIT: u64 = 64 * 1024;
 const INSTRUCTION: &str = "Rewrite only the diagnosis and hint wording at turn indices 2 and 4. Preserve their meaning and the hint level. Do not reveal the answer, add math claims, or change the problem, student, system or closing turns. Return JSON with version=2, request_id copied exactly, teacher copied exactly, origin=recorded, and replacements=[{turn_index:2,content:...},{turn_index:4,content:...}]. No other fields. This file is an unsent preparation artifact, not authorization to contact a provider.";
 
 // Intended OpenRouter request-body provider options. These are bound into the
@@ -101,7 +101,7 @@ fn request(config: &TeacherConfig) -> Result<Request, Error> {
     })
 }
 
-fn read(path: &Path) -> Result<String, Error> {
+pub(crate) fn read(path: &Path) -> Result<String, Error> {
     let mut bytes = Vec::new();
     std::fs::File::open(path)?
         .take(LIMIT + 1)
@@ -123,7 +123,7 @@ fn load_request(path: &Path) -> Result<(Request, String), Error> {
     Ok((parsed, raw))
 }
 
-fn write_new(path: &Path, value: &impl Serialize) -> Result<(), Error> {
+pub(crate) fn write_new(path: &Path, value: &impl Serialize) -> Result<(), Error> {
     let bytes = serde_json::to_vec_pretty(value)?;
     crate::publication::publish_file(path, |file| file.write_all(&bytes))
 }

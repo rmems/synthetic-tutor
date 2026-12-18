@@ -349,6 +349,7 @@ fn dialogue(problem: Problem, attempt: StudentAttempt) -> DialogueRow {
         hint_levels_reached,
         turns,
         provenance: DialogueProvenance {
+            teacher_source: None,
             source: RowSource::Generated,
             taxonomy_version: TAXONOMY_VERSION,
             generator: Some(NamedVersion {

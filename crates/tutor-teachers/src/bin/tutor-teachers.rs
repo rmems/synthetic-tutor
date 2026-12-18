@@ -4,7 +4,8 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use tutor_teachers::{
-    Error, TeacherConfig, mock_smoke, prepare_request, replay_response, synthetic_response,
+    Error, TeacherConfig, export_task_pack, import_task_pack, mock_smoke, prepare_request,
+    replay_response, synthetic_response,
 };
 
 #[derive(Parser)]
@@ -19,6 +20,30 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Export an unsent direct-Hyperagent wording task pack.
+    ExportTaskPack {
+        #[arg(long)]
+        model: String,
+        #[arg(long)]
+        problem: PathBuf,
+        #[arg(long)]
+        attempt_spec: PathBuf,
+        #[arg(long)]
+        dialogue: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Validate original direct-Hyperagent files and quarantine the candidate.
+    ImportTaskPack {
+        #[arg(long)]
+        task_pack: PathBuf,
+        #[arg(long)]
+        artifact: PathBuf,
+        #[arg(long)]
+        manifest: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+    },
     /// Emit an unsent, versioned fixture request for a later Hermes-owned call.
     PrepareRequest {
         #[arg(long)]
@@ -64,6 +89,27 @@ fn read_config(path: &std::path::Path) -> Result<TeacherConfig, Error> {
 
 fn run() -> Result<ExitCode, Error> {
     match Cli::parse().command {
+        Command::ExportTaskPack {
+            model,
+            problem,
+            attempt_spec,
+            dialogue,
+            out,
+        } => {
+            let model = serde_json::from_value(serde_json::Value::String(model))
+                .map_err(|_| "select one exact Hyperagent model label from docs/rights.md")?;
+            export_task_pack(model, &problem, &attempt_spec, &dialogue, &out)?;
+        }
+        Command::ImportTaskPack {
+            task_pack,
+            artifact,
+            manifest,
+            out,
+        } => {
+            let report = import_task_pack(&task_pack, &artifact, &manifest, &out)?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            return Ok(ExitCode::from(2));
+        }
         Command::PrepareRequest { config, out } => {
             let config = config
                 .map(|path| read_config(&path))
