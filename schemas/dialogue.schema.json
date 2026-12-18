@@ -316,6 +316,20 @@
                 "null"
               ]
             },
+            "served_revision": {
+              "description": "Operator-recorded served revision, when evidenced.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "serving_provider": {
+              "description": "Operator-recorded serving provider, when evidenced.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "task_pack_sha256": {
               "description": "SHA-256 of the original task pack bytes.",
               "type": "string"

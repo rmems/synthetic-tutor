@@ -709,7 +709,7 @@ fn now_rfc3339_utc() -> String {
 /// Whether `value` is an RFC 3339 timestamp in UTC: `YYYY-MM-DDTHH:MM:SSZ`,
 /// optionally with fractional seconds. Leap seconds are not produced by the
 /// system clock and are rejected here.
-fn is_rfc3339_utc(value: &str) -> bool {
+pub fn is_rfc3339_utc(value: &str) -> bool {
     let Some(fields) = timestamp_fields(value) else {
         return false;
     };

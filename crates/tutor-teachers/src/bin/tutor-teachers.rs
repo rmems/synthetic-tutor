@@ -4,8 +4,8 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use tutor_teachers::{
-    Error, TeacherConfig, export_task_pack, import_task_pack, mock_smoke, prepare_request,
-    replay_response, synthetic_response,
+    BaselinePaths, Error, TeacherConfig, export_task_pack, import_task_pack, mock_smoke,
+    prepare_request, replay_response, synthetic_response,
 };
 
 #[derive(Parser)]
@@ -98,7 +98,15 @@ fn run() -> Result<ExitCode, Error> {
         } => {
             let model = serde_json::from_value(serde_json::Value::String(model))
                 .map_err(|_| "select one exact Hyperagent model label from docs/rights.md")?;
-            export_task_pack(model, &problem, &attempt_spec, &dialogue, &out)?;
+            export_task_pack(
+                model,
+                BaselinePaths {
+                    problem: &problem,
+                    attempt_spec: &attempt_spec,
+                    dialogue: &dialogue,
+                },
+                &out,
+            )?;
         }
         Command::ImportTaskPack {
             task_pack,

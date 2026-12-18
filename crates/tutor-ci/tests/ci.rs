@@ -214,6 +214,41 @@ fn generation_spec_rejects_removed_unlisted_and_pending_sources() {
 }
 
 #[test]
+fn rights_gate_checks_routes_only_when_attached_to_teacher_citations() {
+    let registry = write_temp(FixtureKind::Md, RIGHTS);
+    let model = "DeepSeek V4.1 Flash via DeepSeek Open Platform API";
+    for (record, allowed) in [
+        (
+            serde_json::json!({"teacher": {"model": model, "route": {"name": "openrouter"}}}),
+            false,
+        ),
+        (
+            serde_json::json!({"teacher": model, "channel": ["hyperagent"]}),
+            false,
+        ),
+        (
+            serde_json::json!({"teacher": model, "route": "unlisted"}),
+            false,
+        ),
+        (
+            serde_json::json!({"teacher": model, "route": "deepseek_api"}),
+            true,
+        ),
+        (
+            serde_json::json!({"teacher": model, "metadata": {"route": "openrouter"}}),
+            true,
+        ),
+        (
+            serde_json::json!({"channel": "hyperagent", "route": "openrouter"}),
+            true,
+        ),
+    ] {
+        let file = write_temp(FixtureKind::Json, &record.to_string());
+        assert_eq!(rights_gate(&registry, &[file]).is_ok(), allowed, "{record}");
+    }
+}
+
+#[test]
 fn rights_gate_rejects_allowed_heading_without_terms_evidence() {
     let row = write_temp(
         FixtureKind::Json,

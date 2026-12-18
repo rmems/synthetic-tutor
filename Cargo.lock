@@ -1717,6 +1717,7 @@ dependencies = [
  "tempfile",
  "tutor-build",
  "tutor-generate",
+ "tutor-runlog",
  "tutor-schema",
  "tutor-verify",
  "url",

@@ -266,13 +266,13 @@ fn inspect_record_taxonomy_references(
 fn walk_json_entries(
     value: &Value,
     json_path: &str,
-    visit_entry: &mut impl FnMut(&str, &Value, &str),
+    visit_entry: &mut impl FnMut(&str, &Value, &str, &serde_json::Map<String, Value>),
 ) {
     match value {
         Value::Object(map) => {
             for (key, child) in map {
                 let child_path = format!("{json_path}/{key}");
-                visit_entry(key, child, &child_path);
+                visit_entry(key, child, &child_path, map);
                 walk_json_entries(child, &child_path, visit_entry);
             }
         }
@@ -287,7 +287,7 @@ fn walk_json_entries(
 
 fn taxonomy_references(record: &DataRecord) -> Vec<Result<String, String>> {
     let mut out = Vec::new();
-    walk_json_entries(&record.value, "", &mut |key, child, child_path| {
+    walk_json_entries(&record.value, "", &mut |key, child, child_path, _| {
         collect_direct_taxonomy_reference(key, child, child_path, &mut out);
     });
     out
@@ -440,8 +440,11 @@ fn denied_citation_errors(
 
 fn teacher_citations(record: &DataRecord) -> Vec<Result<TeacherCitation, String>> {
     let mut out = Vec::new();
-    walk_json_entries(&record.value, "", &mut |key, child, child_path| {
+    walk_json_entries(&record.value, "", &mut |key, child, child_path, parent| {
         collect_direct_teacher_citation(key, child, child_path, &mut out);
+        if matches!(key, "channel" | "route") && has_teacher_citation(parent) {
+            check_teacher_route(child, child_path, &mut out);
+        }
     });
     out
 }
@@ -458,12 +461,23 @@ fn collect_direct_teacher_citation(
         "teacher_source" if !child.is_null() => out.push(Err(format!(
             "{child_path}: teacher contribution lacks allowed channel-specific rights"
         ))),
-        "channel" | "route" if matches!(child.as_str(), Some("hyperagent" | "openrouter")) => {
-            out.push(Err(format!(
-                "{child_path}: channel is pending in the rights registry"
-            )));
-        }
         _ => {}
+    }
+}
+
+fn has_teacher_citation(map: &serde_json::Map<String, Value>) -> bool {
+    ["teacher", "teacher_id", "teachers"]
+        .iter()
+        .any(|key| map.get(*key).is_some_and(|value| !value.is_null()))
+}
+
+fn check_teacher_route(value: &Value, path: &str, out: &mut Vec<Result<TeacherCitation, String>>) {
+    match value.as_str() {
+        Some("deepseek_api") => {}
+        Some(_) => out.push(Err(format!("{path}: channel has no allowed teacher route"))),
+        None => out.push(Err(format!(
+            "{path}: teacher channel or route must be a string"
+        ))),
     }
 }
 
@@ -487,6 +501,11 @@ fn collect_teacher_value(
         })),
         Value::Null => {}
         Value::Object(map) => {
+            for key in ["channel", "route"] {
+                if let Some(route) = map.get(key) {
+                    check_teacher_route(route, &format!("{json_path}/{key}"), out);
+                }
+            }
             let mut found = false;
             for key in ["id", "name", "model", "checkpoint"] {
                 if let Some(Value::String(teacher)) = map.get(key) {

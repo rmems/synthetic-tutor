@@ -44,6 +44,12 @@ pub enum TeacherProvenance {
         thread_id: Option<String>,
         /// Operator-recorded run identifier, when available.
         run_id: Option<String>,
+        /// Operator-recorded serving provider, when evidenced.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        serving_provider: Option<String>,
+        /// Operator-recorded served revision, when evidenced.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        served_revision: Option<String>,
         /// Operator-recorded timestamp.
         recorded_at: String,
         /// SHA-256 of the original task pack bytes.

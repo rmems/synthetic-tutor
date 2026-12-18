@@ -80,6 +80,13 @@ pub fn check(
             return Err(fail("invalid_json", format!("not JSON: {error}"), None));
         }
     };
+    if value["kind"] == tutor_schema::QUARANTINED_TEACHER_CANDIDATE {
+        return Err(fail(
+            "teacher_admission_blocked",
+            "quarantined teacher artifact is ineligible for release".to_owned(),
+            Some(value),
+        ));
+    }
     // Pass one: the generated JSON Schema (shape and field types).
     let errors: Vec<String> = validator
         .iter_errors(&value)

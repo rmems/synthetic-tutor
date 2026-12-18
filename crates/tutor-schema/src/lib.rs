@@ -847,3 +847,6 @@ fn validate_step(i: usize, step: &Step) -> Result<(), SchemaError> {
     }
     Ok(())
 }
+
+/// Artifact kind for a teacher candidate kept outside the release row format.
+pub const QUARANTINED_TEACHER_CANDIDATE: &str = "hyperagent_quarantined_candidate_v1";

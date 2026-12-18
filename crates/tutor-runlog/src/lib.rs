@@ -30,7 +30,8 @@ pub use entry::{
     RUN_LOG_SCHEMA_VERSION, Record, RunLogEntry, RunRecord, SeedUse, Stage, TeacherUse,
 };
 pub use log::{
-    LockFile, LockedRunLog, RunLog, RunLogError, ensure_log_path_is_clear, new_run_id, sha256_hex,
+    LockFile, LockedRunLog, RunLog, RunLogError, ensure_log_path_is_clear, is_rfc3339_utc,
+    new_run_id, sha256_hex,
 };
 
 /// The rustc version that built this crate; recorded as

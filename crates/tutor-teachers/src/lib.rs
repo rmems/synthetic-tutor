@@ -11,7 +11,7 @@ mod smoke;
 
 pub use config::{Provider, TeacherConfig};
 pub use handoff::{prepare_request, replay_response, synthetic_response};
-pub use hyperagent::{export_task_pack, import_task_pack};
+pub use hyperagent::{BaselinePaths, export_task_pack, import_task_pack};
 pub use smoke::mock_smoke;
 
 /// Errors from configuration, fixture verification, validation, or local I/O.

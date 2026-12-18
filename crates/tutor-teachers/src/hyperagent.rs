@@ -65,6 +65,8 @@ struct Manifest {
     recorded_at: String,
     thread_id: Option<String>,
     run_id: Option<String>,
+    serving_provider: Option<String>,
+    served_revision: Option<String>,
 }
 
 fn validate_dialogue(row: &DialogueRow, problem: &Problem) -> Result<(), Error> {
@@ -91,22 +93,33 @@ fn validate_baseline(
     validate_dialogue(row, problem)?;
     // The existing simulator independently replays problem verification.
     let attempt = simulate(problem, spec)?;
+    validate_student_replay(row, &attempt)?;
+    eligible_turns(row)
+}
+
+fn validate_student_replay(
+    row: &DialogueRow,
+    attempt: &tutor_schema::StudentAttempt,
+) -> Result<(), Error> {
     let student_turns = row.turns.iter().filter(|turn| turn.role == Role::Student);
-    if !student_turns.eq(attempt.student_turns.iter())
-        || !row.misconceptions.iter().eq(attempt.misconception.iter())
-        || row.provenance.taxonomy_version != attempt.provenance.taxonomy_version
-    {
-        return Err("baseline student turns and misconception must match simulator replay".into());
+    if !student_turns.eq(attempt.student_turns.iter()) {
+        return Err("baseline student turns must match simulator replay".into());
     }
+    if !row.misconceptions.iter().eq(attempt.misconception.iter()) {
+        return Err("baseline misconception must match simulator replay".into());
+    }
+    if row.provenance.taxonomy_version != attempt.provenance.taxonomy_version {
+        return Err("baseline taxonomy version must match simulator replay".into());
+    }
+    Ok(())
+}
+
+fn eligible_turns(row: &DialogueRow) -> Result<BTreeSet<usize>, Error> {
     let eligible: BTreeSet<_> = row
         .turns
         .iter()
         .enumerate()
-        .filter(|(_, turn)| {
-            !turn.reveals_final_answer
-                && (turn.kind == Some(TurnKind::Diagnosis)
-                    || (turn.kind == Some(TurnKind::Hint) && turn.hint_level < Some(4)))
-        })
+        .filter(|(_, turn)| eligible_turn(turn))
         .map(|(index, _)| index)
         .collect();
     if eligible.is_empty() {
@@ -115,17 +128,36 @@ fn validate_baseline(
     Ok(eligible)
 }
 
+fn eligible_turn(turn: &tutor_schema::Turn) -> bool {
+    if turn.reveals_final_answer {
+        return false;
+    }
+    match turn.kind {
+        Some(TurnKind::Diagnosis) => true,
+        Some(TurnKind::Hint) => turn.hint_level.is_some_and(|level| level < 4),
+        _ => false,
+    }
+}
+
+/// Local inputs for a task pack.
+pub struct BaselinePaths<'a> {
+    /// Verified problem JSON.
+    pub problem: &'a Path,
+    /// Simulator settings JSON.
+    pub attempt_spec: &'a Path,
+    /// Procedural dialogue JSON.
+    pub dialogue: &'a Path,
+}
+
 /// Export one verified, simulator-backed dialogue for offline wording review.
 pub fn export_task_pack(
     model: HyperagentModel,
-    problem: &Path,
-    attempt_spec: &Path,
-    dialogue: &Path,
+    baseline: BaselinePaths<'_>,
     out: &Path,
 ) -> Result<(), Error> {
-    let problem = Problem::from_json(&read(problem)?)?;
-    let dialogue = DialogueRow::from_json(&read(dialogue)?)?;
-    let attempt_spec = serde_json::from_str(&read(attempt_spec)?)?;
+    let problem = Problem::from_json(&read(baseline.problem)?)?;
+    let dialogue = DialogueRow::from_json(&read(baseline.dialogue)?)?;
+    let attempt_spec = serde_json::from_str(&read(baseline.attempt_spec)?)?;
     let eligible_turns = validate_baseline(&problem, &attempt_spec, &dialogue)?;
     let pack = TaskPack {
         version: VERSION,
@@ -145,45 +177,66 @@ pub fn export_task_pack(
     crate::publication::publish_file(out, |file| file.write_all(&bytes))
 }
 
-fn validate_manifest(
-    pack: &TaskPack,
-    pack_hash: &str,
-    artifact: &ReturnedArtifact,
-    artifact_hash: &str,
-    manifest: &Manifest,
-) -> Result<(), Error> {
-    let expected = (VERSION, pack.channel, pack.model, pack_hash);
-    if (
-        manifest.version,
-        manifest.channel,
-        manifest.model,
-        manifest.task_pack_sha256.as_str(),
-    ) != expected
-        || (
-            artifact.version,
-            artifact.channel,
-            artifact.model,
-            artifact.task_pack_sha256.as_str(),
-        ) != expected
-        || manifest.artifact_sha256 != artifact_hash
-    {
-        return Err(
-            "task pack, artifact and manifest must agree on channel, exact model and hashes".into(),
+type Selection<'a> = (u32, Channel, HyperagentModel, &'a str);
+
+impl Manifest {
+    fn validate(&self, expected: Selection<'_>, artifact_hash: &str) -> Result<(), Error> {
+        let selection = (
+            self.version,
+            self.channel,
+            self.model,
+            self.task_pack_sha256.as_str(),
         );
-    }
-    for field in [
-        Some(manifest.recorded_at.as_str()),
-        manifest.thread_id.as_deref(),
-        manifest.run_id.as_deref(),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        if field.trim().is_empty() || field.len() > 512 || field.chars().any(char::is_control) {
-            return Err("invalid recorded timestamp or thread/run identifier".into());
+        if selection != expected {
+            return Err(
+                "manifest must match the task pack version, channel, model and hash".into(),
+            );
         }
+        if self.artifact_sha256 != artifact_hash {
+            return Err("manifest artifact hash must match the returned artifact".into());
+        }
+        if !tutor_runlog::is_rfc3339_utc(&self.recorded_at) {
+            return Err("recorded_at must be an RFC 3339 UTC timestamp".into());
+        }
+        for field in [
+            &self.thread_id,
+            &self.run_id,
+            &self.serving_provider,
+            &self.served_revision,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            validate_evidence_field(field)?;
+        }
+        Ok(())
+    }
+}
+
+fn validate_evidence_field(field: &str) -> Result<(), Error> {
+    let valid = [
+        !field.trim().is_empty(),
+        field.len() <= 512,
+        !field.chars().any(char::is_control),
+    ];
+    if !valid.into_iter().all(|condition| condition) {
+        return Err("invalid thread/run identifier, serving provider or served revision".into());
     }
     Ok(())
+}
+
+impl TaskPack {
+    fn validate_policy(&self) -> Result<(), Error> {
+        if (self.version, self.instruction.as_str()) != (VERSION, INSTRUCTION) {
+            return Err("task pack does not match the current wording policy".into());
+        }
+        if self.eligible_turns
+            != validate_baseline(&self.problem, &self.attempt_spec, &self.dialogue)?
+        {
+            return Err("task pack eligible turns do not match its procedural baseline".into());
+        }
+        Ok(())
+    }
 }
 
 fn apply_replacements(pack: &mut TaskPack, artifact: ReturnedArtifact) -> Result<(), Error> {
@@ -192,7 +245,10 @@ fn apply_replacements(pack: &mut TaskPack, artifact: ReturnedArtifact) -> Result
         if !remaining.remove(&replacement.turn_index) {
             return Err("replacement must target an eligible turn exactly once".into());
         }
-        if replacement.content.trim().is_empty() || replacement.content.len() > 4096 {
+        if replacement.content.trim().is_empty() {
+            return Err("replacement wording must contain 1..4096 bytes".into());
+        }
+        if replacement.content.len() > 4096 {
             return Err("replacement wording must contain 1..4096 bytes".into());
         }
         pack.dialogue.turns[replacement.turn_index].content = replacement.content;
@@ -215,29 +271,31 @@ pub fn import_task_pack(
     let artifact_bytes = read(artifact)?;
     let manifest_bytes = read(manifest)?;
     let mut pack: TaskPack = serde_json::from_str(&pack_bytes)?;
-    let returned = serde_json::from_str(&artifact_bytes)?;
+    let returned: ReturnedArtifact = serde_json::from_str(&artifact_bytes)?;
     let manifest: Manifest = serde_json::from_str(&manifest_bytes)?;
-    if pack.version != VERSION
-        || pack.instruction != INSTRUCTION
-        || pack.eligible_turns
-            != validate_baseline(&pack.problem, &pack.attempt_spec, &pack.dialogue)?
-    {
-        return Err("task pack does not match the current wording policy".into());
-    }
+    pack.validate_policy()?;
     let task_pack_sha256 = sha256(pack_bytes.as_bytes());
     let artifact_sha256 = sha256(artifact_bytes.as_bytes());
-    validate_manifest(
-        &pack,
-        &task_pack_sha256,
-        &returned,
-        &artifact_sha256,
-        &manifest,
-    )?;
+    let selection = (VERSION, pack.channel, pack.model, task_pack_sha256.as_str());
+    if (
+        returned.version,
+        returned.channel,
+        returned.model,
+        returned.task_pack_sha256.as_str(),
+    ) != selection
+    {
+        return Err(
+            "returned artifact must match the task pack version, channel, model and hash".into(),
+        );
+    }
+    manifest.validate(selection, &artifact_sha256)?;
     apply_replacements(&mut pack, returned)?;
     pack.dialogue.provenance.teacher_source = Some(TeacherProvenance::Hyperagent {
         model: pack.model,
         thread_id: manifest.thread_id,
         run_id: manifest.run_id,
+        serving_provider: manifest.serving_provider,
+        served_revision: manifest.served_revision,
         recorded_at: manifest.recorded_at,
         task_pack_sha256,
         artifact_sha256,
@@ -260,7 +318,11 @@ pub fn import_task_pack(
         std::fs::write(staged.join("task-pack.json"), pack_bytes)?;
         std::fs::write(staged.join("returned-artifact.json"), artifact_bytes)?;
         std::fs::write(staged.join("import-manifest.json"), manifest_bytes)?;
-        write_new(&staged.join("candidate.json"), &row)?;
+        let candidate = json!({
+            "kind": tutor_schema::QUARANTINED_TEACHER_CANDIDATE,
+            "dialogue": row,
+        });
+        write_new(&staged.join("candidate.json"), &candidate)?;
         write_new(&staged.join("report.json"), &report)
     })?;
     Ok(report)
@@ -270,7 +332,7 @@ fn rights_evidence(model: HyperagentModel) -> Vec<String> {
     let mut evidence = vec![
         "docs/rights.md#4-direct-hyperagent--pending-per-model (RM-2500 picker record, 2026-12-17)".into(),
         "Pending: dated model and channel terms and written approval mapped to this exact model and repository for generation, training/distillation and redistribution".into(),
-        "Serving provider and revision unresolved".into(),
+        "Serving provider and revision require independent verification".into(),
     ];
     if model == HyperagentModel::DeepseekV41Flash {
         evidence.push("Prior written replies (2026-10-13 and 2026-11-30) recorded in rmems/synthetic-factory#186; exact coverage unresolved".into());
@@ -333,120 +395,213 @@ mod tests {
         (problem, spec, row)
     }
 
+    struct ImportFixture {
+        root: tempfile::TempDir,
+        problem: Problem,
+        row: DialogueRow,
+        artifact: Value,
+        manifest: Value,
+    }
+
+    impl ImportFixture {
+        fn new() -> Self {
+            let root = tempfile::tempdir().unwrap();
+            let (problem, spec, row) = baseline();
+            let problem_path = root.path().join("problem.json");
+            let spec_path = root.path().join("spec.json");
+            let row_path = root.path().join("row.json");
+            let pack_path = root.path().join("pack.json");
+            write_new(&problem_path, &problem).unwrap();
+            write_new(&spec_path, &spec).unwrap();
+            write_new(&row_path, &row).unwrap();
+            export_task_pack(
+                HyperagentModel::KimiK3,
+                BaselinePaths {
+                    problem: &problem_path,
+                    attempt_spec: &spec_path,
+                    dialogue: &row_path,
+                },
+                &pack_path,
+            )
+            .unwrap();
+            let pack_sha = sha256(&std::fs::read(&pack_path).unwrap());
+            let artifact = json!({
+                "version": 1, "channel": "hyperagent", "model": "Kimi K3",
+                "task_pack_sha256": pack_sha,
+                "replacements": [
+                    {"turn_index": 2, "content": "What factor should follow the outer derivative?"},
+                    {"turn_index": 4, "content": "Check the derivative of the inner function."}
+                ]
+            });
+            let manifest = json!({
+                "version": 1, "channel": "hyperagent", "model": "Kimi K3",
+                "task_pack_sha256": pack_sha, "recorded_at": "2026-12-17T00:00:00Z",
+                "thread_id": "fixture-thread", "run_id": "fixture-run",
+                "serving_provider": "fixture-provider", "served_revision": "fixture-revision",
+                "artifact_sha256": sha256(artifact.to_string().as_bytes()),
+            });
+            Self {
+                root,
+                problem,
+                row,
+                artifact,
+                manifest,
+            }
+        }
+
+        fn import(&self, artifact: &Value, manifest: &Value) -> Result<Value, Error> {
+            let root = self.root.path();
+            let artifact_path = root.join("artifact.json");
+            let manifest_path = root.join("manifest.json");
+            std::fs::write(&artifact_path, artifact.to_string()).unwrap();
+            std::fs::write(&manifest_path, manifest.to_string()).unwrap();
+            import_task_pack(
+                &root.join("pack.json"),
+                &artifact_path,
+                &manifest_path,
+                &root.join("quarantine"),
+            )
+        }
+    }
+
     #[test]
-    fn direct_pack_binds_exact_selection_and_preserves_quarantined_provenance() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path();
-        let (problem, spec, row) = baseline();
-        let problem_path = root.join("problem.json");
-        let spec_path = root.join("spec.json");
-        let row_path = root.join("row.json");
-        let pack_path = root.join("pack.json");
-        let artifact_path = root.join("artifact.json");
-        let manifest_path = root.join("manifest.json");
-        let out = root.join("quarantine");
-        write_new(&problem_path, &problem).unwrap();
-        write_new(&spec_path, &spec).unwrap();
+    fn baseline_refuses_forged_student_turns_and_teacher_generators() {
+        let (problem, spec, mut row) = baseline();
         let mut forged = row.clone();
         forged.turns[1].content = "An invented student attempt.".into();
         assert!(validate_baseline(&problem, &spec, &forged).is_err());
-        write_new(&row_path, &row).unwrap();
-        export_task_pack(
-            HyperagentModel::KimiK3,
-            &problem_path,
-            &spec_path,
-            &row_path,
-            &pack_path,
-        )
-        .unwrap();
+        for name in ["mock_teacher_surface", "deferred_teacher_surface"] {
+            row.provenance.generator.as_mut().unwrap().name = name.into();
+            assert!(validate_baseline(&problem, &spec, &row).is_err(), "{name}");
+        }
+    }
 
-        let pack_sha = sha256(&std::fs::read(&pack_path).unwrap());
-        let mut artifact = json!({
-            "version": 1, "channel": "hyperagent", "model": "Kimi K3",
-            "task_pack_sha256": pack_sha,
-            "replacements": [
-                {"turn_index": 2, "content": "What factor should follow the outer derivative?"},
-                {"turn_index": 4, "content": "Check the derivative of the inner function."}
-            ]
-        });
-        let mut manifest = json!({
-            "version": 1, "channel": "hyperagent", "model": "Kimi K3",
-            "task_pack_sha256": pack_sha, "recorded_at": "2026-12-17T00:00:00Z",
-            "thread_id": "fixture-thread", "run_id": "fixture-run"
-        });
-        let valid_artifact = artifact.clone();
+    #[test]
+    fn import_rejects_wrong_selection_and_ineligible_turns() {
+        let fixture = ImportFixture::new();
+        let mut replacements = fixture.artifact["replacements"].as_array().unwrap().clone();
+        replacements.push(json!({"turn_index": 1, "content": "Try this."}));
         for (field, invalid) in [
             ("model", json!("Kimi K3.1 Pro")),
             ("model", json!("Auto")),
             ("channel", json!("openrouter")),
-            (
-                "replacements",
-                json!([{"turn_index": 1, "content": "Try this."}]),
-            ),
+            ("replacements", json!(replacements)),
         ] {
+            let mut artifact = fixture.artifact.clone();
             artifact[field] = invalid;
-            std::fs::write(&artifact_path, artifact.to_string()).unwrap();
+            let mut manifest = fixture.manifest.clone();
             manifest["artifact_sha256"] = json!(sha256(artifact.to_string().as_bytes()));
-            std::fs::write(&manifest_path, manifest.to_string()).unwrap();
-            assert!(import_task_pack(&pack_path, &artifact_path, &manifest_path, &out).is_err());
-            assert!(!out.exists());
-            artifact.clone_from(&valid_artifact);
+            let error = fixture.import(&artifact, &manifest).unwrap_err();
+            if field == "replacements" {
+                assert!(error.to_string().contains("eligible turn"), "{error}");
+            }
         }
-        std::fs::write(&artifact_path, artifact.to_string()).unwrap();
-        assert!(import_task_pack(&pack_path, &artifact_path, &manifest_path, &out).is_err());
-        manifest["artifact_sha256"] = json!(sha256(artifact.to_string().as_bytes()));
-        std::fs::write(&manifest_path, manifest.to_string()).unwrap();
-        let report = import_task_pack(&pack_path, &artifact_path, &manifest_path, &out).unwrap();
-        let candidate_path = out.join("candidate.json");
-        let candidate = DialogueRow::from_json(&read(&candidate_path).unwrap()).unwrap();
-        let index = |i| &candidate.turns[i];
-        for i in [0, 1, 3, 5, 6] {
-            assert_eq!(index(i), &row.turns[i]);
-        }
-        assert_ne!(index(2), &row.turns[2]);
-        assert_eq!(candidate.misconceptions, row.misconceptions);
-        assert_eq!(report["export"], "blocked");
-        assert_eq!(report["teacher_source"]["model"], "Kimi K3");
-        assert_eq!(report["teacher_source"]["run_id"], "fixture-run");
-        assert_eq!(report["teacher_source"]["task_pack_sha256"], pack_sha);
-        assert_eq!(
-            report["teacher_source"]["artifact_sha256"],
-            manifest["artifact_sha256"]
-        );
-        assert_eq!(
-            report["teacher_source"]["manifest_sha256"],
-            sha256(manifest.to_string().as_bytes())
-        );
-        assert_eq!(
-            std::fs::read(out.join("returned-artifact.json")).unwrap(),
-            std::fs::read(&artifact_path).unwrap()
-        );
+        assert!(!fixture.root.path().join("quarantine").exists());
+    }
 
+    #[test]
+    fn import_rejects_invalid_timestamps_and_hashes() {
+        let fixture = ImportFixture::new();
+        for (field, invalid) in [
+            ("recorded_at", "yesterday"),
+            ("recorded_at", "2026-02-30T00:00:00Z"),
+            ("artifact_sha256", "mismatch"),
+        ] {
+            let mut manifest = fixture.manifest.clone();
+            manifest[field] = json!(invalid);
+            assert!(
+                fixture.import(&fixture.artifact, &manifest).is_err(),
+                "{field}"
+            );
+        }
+    }
+
+    #[test]
+    fn import_applies_each_replacement_and_retains_evidence() {
+        let fixture = ImportFixture::new();
+        let report = fixture
+            .import(&fixture.artifact, &fixture.manifest)
+            .unwrap();
+        let out = fixture.root.path().join("quarantine");
+        let envelope: Value =
+            serde_json::from_str(&read(&out.join("candidate.json")).unwrap()).unwrap();
+        let candidate = DialogueRow::from_value(envelope["dialogue"].clone()).unwrap();
+        for index in [0, 1, 3, 5, 6] {
+            assert_eq!(candidate.turns[index], fixture.row.turns[index]);
+        }
+        for replacement in fixture.artifact["replacements"].as_array().unwrap() {
+            let index = replacement["turn_index"].as_u64().unwrap() as usize;
+            assert_eq!(candidate.turns[index].content, replacement["content"]);
+        }
+        assert_eq!(candidate.misconceptions, fixture.row.misconceptions);
+        assert_eq!(report["export"], "blocked");
+        let source = &report["teacher_source"];
+        for field in [
+            "model",
+            "channel",
+            "thread_id",
+            "run_id",
+            "recorded_at",
+            "serving_provider",
+            "served_revision",
+            "task_pack_sha256",
+            "artifact_sha256",
+        ] {
+            assert_eq!(source[field], fixture.manifest[field], "{field}");
+        }
+        assert_eq!(
+            source["manifest_sha256"],
+            sha256(fixture.manifest.to_string().as_bytes())
+        );
+        assert_eq!(
+            read(&out.join("returned-artifact.json")).unwrap(),
+            fixture.artifact.to_string()
+        );
+    }
+
+    #[test]
+    fn assembly_quarantines_artifacts_even_if_the_nested_row_is_relabelled() {
+        let fixture = ImportFixture::new();
+        let report = fixture
+            .import(&fixture.artifact, &fixture.manifest)
+            .unwrap();
+        let root = fixture.root.path();
+        let candidate_path = root.join("quarantine/candidate.json");
+        let mut edited: Value = serde_json::from_str(&read(&candidate_path).unwrap()).unwrap();
+        edited["dialogue"]["provenance"] = serde_json::to_value(&fixture.row.provenance).unwrap();
+        let edited_path = root.join("edited.json");
+        write_new(&edited_path, &edited).unwrap();
         let heldout = root.join("heldout");
         std::fs::create_dir(&heldout).unwrap();
         let release = root.join("release");
         let problem_jsonl = root.join("problems.jsonl");
-        std::fs::write(&problem_jsonl, serde_json::to_vec(&problem).unwrap()).unwrap();
+        std::fs::write(
+            &problem_jsonl,
+            serde_json::to_vec(&fixture.problem).unwrap(),
+        )
+        .unwrap();
         let build = tutor_build::build(&tutor_build::BuildConfig {
             family: "fixture".into(),
             release: "v1".into(),
-            rows: vec![candidate_path],
+            rows: vec![candidate_path, edited_path],
             problems: Some(problem_jsonl),
             heldout_dir: heldout,
             out_dir: release.clone(),
             previous_manifest: None,
         })
         .unwrap();
-        assert_eq!((build.accepted, build.rejected), (0, 1));
-        let rejected: Value = serde_json::from_str(
-            &std::fs::read_to_string(release.join("rejected/rejected.jsonl")).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(rejected["code"], "teacher_admission_blocked");
-        assert_eq!(
-            rejected["row"]["provenance"]["teacher_source"],
-            report["teacher_source"]
-        );
+        assert_eq!((build.accepted, build.rejected), (0, 2));
+        let rejected = std::fs::read_to_string(release.join("rejected/rejected.jsonl")).unwrap();
+        let entries: Vec<Value> = rejected
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        for entry in &entries {
+            assert_eq!(entry["code"], "teacher_admission_blocked");
+        }
+        assert!(entries.iter().any(|entry| {
+            entry["row"]["dialogue"]["provenance"]["teacher_source"] == report["teacher_source"]
+        }));
     }
 
     #[test]

@@ -38,8 +38,9 @@ For an already-recorded artifact, keep the exact returned JSON bytes as
 | `model` | One exact displayed model label, matching the task pack and artifact |
 | `task_pack_sha256` | SHA-256 of the original task pack bytes |
 | `artifact_sha256` | SHA-256 of the original returned artifact bytes |
-| `recorded_at` | Recorded timestamp, preferably UTC ISO 8601 |
+| `recorded_at` | RFC 3339 UTC timestamp such as `2026-12-17T00:00:00Z` |
 | `thread_id`, `run_id` | Observed identifiers, omitted when unavailable |
+| `serving_provider`, `served_revision` | Operator-reported values from evidence, omitted when unavailable |
 
 ```sh
 cargo run --offline --locked -p tutor-teachers -- import-task-pack \
@@ -49,14 +50,16 @@ cargo run --offline --locked -p tutor-teachers -- import-task-pack \
 
 Files are bounded at 64 KiB. Import checks exact selection and byte hashes,
 replays the procedural baseline, checks allowed turn edits and saves all
-three original files plus the candidate and report. Exit code 2 means the
+three original files plus the quarantined candidate envelope and report. Exit code 2 means the
 import succeeded and the candidate remains quarantined. Row provenance
 retains the channel, model, recorded timestamp, available thread/run IDs,
 artifact hashes and rights references. The assembler keeps this evidence in
 its rejection output and excludes the candidate from train, validation and
 test exports. Keep each model and channel in separate batches. Hashes bind
 the files to the report. Provider identity, the reported selection and
-meaning preservation still require independent evidence or review.
+meaning preservation still require independent evidence or review. Assembly
+assumes trusted procedural inputs. Authenticating independently extracted and
+falsely attributed rows would require a trusted record of each input row’s origin.
 
 ## Run from Hermes
 
