@@ -162,6 +162,8 @@ fn import_rejects_wrong_selection_and_ineligible_turns() {
 fn import_rejects_invalid_timestamps_and_hashes() {
     let fixture = ImportFixture::new();
     for (field, invalid) in [
+        ("recorded_at", ""),
+        ("recorded_at", "2026"),
         ("recorded_at", "yesterday"),
         ("recorded_at", "2026-02-30T00:00:00Z"),
         ("artifact_sha256", "mismatch"),
@@ -183,7 +185,7 @@ fn import_applies_each_replacement_and_retains_evidence() {
         .unwrap();
     let out = fixture.root.path().join("quarantine");
     let envelope: Value =
-        serde_json::from_str(&read(&out.join("candidate.json")).unwrap()).unwrap();
+        serde_json::from_slice(&std::fs::read(out.join("candidate.json")).unwrap()).unwrap();
     let candidate = DialogueRow::from_value(envelope["dialogue"].clone()).unwrap();
     for index in [0, 1, 3, 5, 6] {
         assert_eq!(candidate.turns[index], fixture.row.turns[index]);
@@ -226,7 +228,8 @@ fn assembly_quarantines_artifacts_even_if_the_nested_row_is_relabelled() {
         .unwrap();
     let root = fixture.root.path();
     let candidate_path = root.join("quarantine/candidate.json");
-    let mut edited: Value = serde_json::from_str(&read(&candidate_path).unwrap()).unwrap();
+    let mut edited: Value =
+        serde_json::from_str(&std::fs::read_to_string(&candidate_path).unwrap()).unwrap();
     edited["dialogue"]["provenance"] = serde_json::to_value(&fixture.row.provenance).unwrap();
     let edited_path = root.join("edited.json");
     write_new(&edited_path, &edited).unwrap();

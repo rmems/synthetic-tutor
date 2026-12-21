@@ -48,7 +48,9 @@ cargo run --offline --locked -p tutor-teachers -- import-task-pack \
   --manifest import-manifest.json --out quarantine
 ```
 
-Files are bounded at 64 KiB. Import checks exact selection and byte hashes,
+Each import input and the exported task pack are bounded at 64 KiB. The
+quarantined candidate and report can exceed that input limit. Import checks
+exact selection and byte hashes,
 replays the procedural baseline, checks allowed turn edits and saves all
 three original files plus the quarantined candidate envelope and report. Exit code 2 means the
 import succeeded and the candidate remains quarantined. Row provenance

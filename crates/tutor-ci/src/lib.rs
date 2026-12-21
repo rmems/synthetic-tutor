@@ -466,9 +466,11 @@ fn collect_direct_teacher_citation(
 }
 
 fn has_teacher_citation(map: &serde_json::Map<String, Value>) -> bool {
-    ["teacher", "teacher_id", "teachers"]
+    let singular = ["teacher", "teacher_id"]
         .iter()
-        .any(|key| map.get(*key).is_some_and(|value| !value.is_null()))
+        .any(|key| map.get(*key).is_some_and(|value| !value.is_null()));
+    let listed = map.get("teachers").and_then(Value::as_array);
+    singular || listed.is_some_and(|items| !items.is_empty())
 }
 
 fn check_teacher_route(value: &Value, path: &str, out: &mut Vec<Result<TeacherCitation, String>>) {

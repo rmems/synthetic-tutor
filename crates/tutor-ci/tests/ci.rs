@@ -249,6 +249,21 @@ fn rights_gate_checks_routes_only_when_attached_to_teacher_citations() {
 }
 
 #[test]
+fn rights_gate_treats_empty_teacher_lists_as_teacherless() {
+    let registry = write_temp(FixtureKind::Md, RIGHTS);
+    let model = "DeepSeek V4.1 Flash via DeepSeek Open Platform API";
+    for (teachers, allowed) in [
+        (serde_json::json!([]), true),
+        (serde_json::json!([model]), false),
+        (serde_json::json!({}), false),
+    ] {
+        let record = serde_json::json!({"teachers": teachers, "route": "procedural"});
+        let file = write_temp(FixtureKind::Json, &record.to_string());
+        assert_eq!(rights_gate(&registry, &[file]).is_ok(), allowed, "{record}");
+    }
+}
+
+#[test]
 fn rights_gate_rejects_allowed_heading_without_terms_evidence() {
     let row = write_temp(
         FixtureKind::Json,

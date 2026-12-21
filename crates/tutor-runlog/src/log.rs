@@ -720,8 +720,10 @@ pub fn is_rfc3339_utc(value: &str) -> bool {
 
 fn timestamp_fields(value: &str) -> Option<(u32, u32, u32, u32, u32, u32)> {
     let bytes = value.as_bytes();
-    let separators = bytes.len() >= 20
-        && bytes[4] == b'-'
+    if bytes.len() < 20 {
+        return None;
+    }
+    let separators = bytes[4] == b'-'
         && bytes[7] == b'-'
         && bytes[10] == b'T'
         && bytes[13] == b':'
@@ -1453,6 +1455,8 @@ mod tests {
             assert!(is_rfc3339_utc(valid), "{valid}");
         }
         for invalid in [
+            "",
+            "2026",
             "2026-11-27T09:30:00+00:00",
             "2026-02-29T09:30:00Z",
             "2026-11-27T24:00:00Z",
