@@ -54,6 +54,10 @@ The primary teacher channel is `hyperagent`. Select one exact displayed label
 for each task pack and its returned artifacts. Keep batches and rows separate
 by channel and model.
 
+Use DeepSeek for volume, Mistral Large 4 for independent-family diversity,
+and Kimi K3.1 Pro for hard reasoning and coding. Kimi K3 and Kimi K2.6
+are optional calibration lanes.
+
 | Exact displayed label | Training and publication evidence still required |
 | --- | --- |
 | DeepSeek V4.1 Flash 1214 | Approval for this exact label and repository |
