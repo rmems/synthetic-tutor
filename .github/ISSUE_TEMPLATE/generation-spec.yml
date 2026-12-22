@@ -91,8 +91,8 @@ body:
     id: teacher
     attributes:
       label: Teacher + rights-registry entry
-      description: The teacher and the exact `allowed` entry in `docs/rights.md` permitting training use (checkpoint/revision, route, serving vendor), or "none (procedural only)". A teacher without an `allowed` entry blocks this spec.
-      placeholder: "none (procedural only) — or e.g. MiMo V2.6 Flash, rights registry entry 2"
+      description: The exact model and channel from the `allowed` entry in `docs/rights.md`, including applicable revision and serving-vendor evidence, or "none (procedural only)". Pending roster entries block the spec.
+      placeholder: "none (procedural only)"
     validations:
       required: true
   - type: textarea
