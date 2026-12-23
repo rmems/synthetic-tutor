@@ -35,9 +35,40 @@ function verify_quadratic_secant(frame)
     return "ok"
 end
 
+function verify_secant_claim(fields)
+    proof_end = min(length(fields), 38)
+    frame = parse.(BigInt, fields[1:proof_end])
+    verdict = verify_quadratic_secant(frame)
+    (verdict == "ok" && length(fields) > 38) || return verdict
+    label, claim = length(fields) >= 40 ? fields[39:40] : ("", "")
+    a, b, c, x = frame[1:4]
+    poly(t) = (a * t + b) * t + c
+    center = poly(x)
+    derivative = (poly(x + 1) - poly(x - 1)) // 2
+
+    if label == "derivatives.secant_as_tangent" && claim == "exact_from_secant"
+        length(fields) == 43 || return "invalid_frame"
+        sign, q, numerator = parse.(BigInt, fields[41:43])
+        abs(sign) == 1 && q > 0 || return "invalid_planted_step"
+        any(i -> frame[i] == sign && frame[i+1] == q, 7:4:37) || return "invalid_planted_step"
+        h = sign // q
+        slope = (poly(x + h) - center) / h
+        numerator // q == slope || return "wrong_planted_slope"
+        return slope != derivative ? "ok" : "degenerate_secant"
+    elseif label == "derivatives.undefined_quotient_implies_no_limit" && claim == "no_limit_at_zero"
+        length(fields) == 42 || return "invalid_frame"
+        constant, linear_term = parse.(BigInt, fields[41:42])
+        curvature = (poly(x + 1) - 2 * center + poly(x - 1)) // 2
+        # The simplified quotient agrees at every nonzero h and has a finite
+        # limit. Denominator zero at h = 0 is the only premise of the bad inference.
+        constant == derivative && linear_term == curvature || return "wrong_planted_quotient"
+        return "ok"
+    end
+    return "wrong_planted_label"
+end
+
 if abspath(PROGRAM_FILE) == @__FILE__
     for line in eachline(stdin)
-        frame = parse.(BigInt, split(line))
-        println(verify_quadratic_secant(frame))
+        println(verify_secant_claim(split(line)))
     end
 end
