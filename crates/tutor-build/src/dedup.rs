@@ -306,7 +306,7 @@ impl<'a> MathTokens<'a> {
     }
 }
 
-/// Preserve grouping for factors and exponent bases. Parentheses with no such
+/// Preserve grouping around arithmetic operators. Parentheses with no such
 /// context can enclose prose and leave the previous signature intact.
 fn math_tokens(document: &str) -> Vec<&str> {
     let tokens: Vec<_> = document.split_ascii_whitespace().collect();
@@ -321,7 +321,7 @@ fn math_tokens(document: &str) -> Vec<&str> {
             ")" => {
                 keep[index] = false;
                 if let Some(open) = opens.pop() {
-                    let grouped = is_factor_or_exponent_base(&tokens, open, index);
+                    let grouped = has_arithmetic_context(&tokens, open, index);
                     keep[open] = grouped;
                     keep[index] = grouped;
                 }
@@ -336,10 +336,11 @@ fn math_tokens(document: &str) -> Vec<&str> {
         .collect()
 }
 
-fn is_factor_or_exponent_base(tokens: &[&str], open: usize, close: usize) -> bool {
+fn has_arithmetic_context(tokens: &[&str], open: usize, close: usize) -> bool {
     let before = tokens.get(open.wrapping_sub(1));
     let after = tokens.get(close + 1);
-    matches!(before, Some(&("*" | "/"))) || matches!(after, Some(&("*" | "/" | "^")))
+    let arithmetic = |token: &&str| matches!(*token, "+" | "-" | "*" | "/" | "^");
+    [before, after].into_iter().flatten().any(arithmetic)
 }
 
 fn function_name(token: &str) -> bool {

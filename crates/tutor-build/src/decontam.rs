@@ -157,7 +157,8 @@ fn statement_fingerprint(statement: &str) -> dedup::Fingerprint {
     let mut start = 0;
     for (offset, _) in grouped.match_indices('(') {
         let segment = &grouped[start..offset];
-        let factor_before = segment.ends_with(')') || ends_with_numeric_factor(&grouped[..offset]);
+        let factor_before =
+            segment.trim_end().ends_with(')') || ends_with_numeric_factor(&grouped[..offset]);
         if factor_before && starts_math_group(&grouped[offset + 1..]) {
             canonical.push_str(segment.trim_end());
             canonical.push('*');
@@ -497,16 +498,30 @@ mod tests {
     fn adjacent_factors_match_the_frozen_product_prompt() {
         let product = frozen_derivative_prompt("derivative-readiness-v1/product");
         let statement = product["statement"].as_str().unwrap();
-        let explicit = statement.replace(")(x^3 + 2)", ")*(x^3 + 2)");
-        assert_ne!(explicit, statement);
+        let heldout = heldout_with(product.clone());
+        for operator in ["*", " "] {
+            let variant = statement.replace(")(x^3 + 2)", &format!("){operator}(x^3 + 2)"));
+            assert_ne!(variant, statement);
+            let mut row = candidate();
+            row.checked.problem.as_mut().unwrap().statement = variant;
+            row.fingerprint = dedup::fingerprint(&dedup::document(&row.checked));
+            assert_eq!(
+                contamination(&row, &heldout).map(|(code, _)| code),
+                Some("heldout_exact_match")
+            );
+        }
+    }
 
+    #[test]
+    fn ungrouped_exponent_differs_from_the_frozen_power_prompt() {
+        let power = frozen_derivative_prompt("derivative-readiness-v1/power-choice");
+        let statement = power["statement"].as_str().unwrap();
+        let variant = statement.replace("^(x-1)", "^x-1");
+        assert_ne!(variant, statement);
         let mut row = candidate();
-        row.checked.problem.as_mut().unwrap().statement = explicit;
+        row.checked.problem.as_mut().unwrap().statement = variant;
         row.fingerprint = dedup::fingerprint(&dedup::document(&row.checked));
-        assert_eq!(
-            contamination(&row, &heldout_with(product)).map(|(code, _)| code),
-            Some("heldout_exact_match")
-        );
+        assert_eq!(contamination(&row, &heldout_with(power)), None);
     }
 
     fn frozen_derivative_prompt(id: &str) -> serde_json::Value {
