@@ -466,6 +466,10 @@ mod tests {
             (explicit.clone(), Some("heldout_exact_match")),
             (bracketed, Some("heldout_exact_match")),
             (format!("Briefly: {explicit}"), Some("heldout_near_match")),
+            (
+                format!("{explicit} (Show your work.)"),
+                Some("heldout_near_match"),
+            ),
             (explicit.replace("4*(4 - 3t)", "5*(4 - 3t)"), None),
             (explicit.replace("4*(4 - 3t)", "4*(4 + 3t)"), None),
             (explicit.replace("4*(4 - 3t)^3", "4*4 - 3t^3"), None),

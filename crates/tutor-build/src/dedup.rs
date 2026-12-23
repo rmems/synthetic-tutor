@@ -242,7 +242,7 @@ struct MathTokens<'a> {
 impl<'a> MathTokens<'a> {
     fn new(document: &'a str) -> Self {
         Self {
-            tokens: document.split(' ').filter(|t| !t.is_empty()).collect(),
+            tokens: math_tokens(document),
         }
     }
 
@@ -306,6 +306,30 @@ impl<'a> MathTokens<'a> {
     }
 }
 
+/// Keep the grouping of explicit products in the math signature. Other
+/// parentheses can enclose prose, and historically did not affect the signature.
+fn math_tokens(document: &str) -> Vec<&str> {
+    let mut tokens = Vec::new();
+    let mut previous = "";
+    let mut product_depth = 0;
+    for token in document.split_ascii_whitespace() {
+        match token {
+            "(" if product_depth > 0 || previous == "*" => {
+                product_depth += 1;
+                tokens.push(token);
+            }
+            ")" if product_depth > 0 => {
+                product_depth -= 1;
+                tokens.push(token);
+            }
+            "(" | ")" => {}
+            _ => tokens.push(token),
+        }
+        previous = token;
+    }
+    tokens
+}
+
 fn function_name(token: &str) -> bool {
     token.chars().count() == 1 && token.chars().all(|ch| ch.is_ascii_alphabetic())
 }
@@ -318,7 +342,10 @@ pub fn fingerprint(text: &str) -> Fingerprint {
 /// Preserve parentheses when comparing problem statements, where grouping
 /// can change the posed expression even if every other token is identical.
 pub(crate) fn fingerprint_statement(text: &str) -> Fingerprint {
-    fingerprint_document(normalize_with(text, STATEMENT_OPERATORS))
+    Fingerprint {
+        document: normalize_with(text, STATEMENT_OPERATORS),
+        shingles: shingles(&normalize(text)),
+    }
 }
 
 fn fingerprint_document(document: String) -> Fingerprint {
