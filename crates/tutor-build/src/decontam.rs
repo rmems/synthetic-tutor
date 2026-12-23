@@ -155,18 +155,23 @@ fn statement_fingerprint(statement: &str) -> dedup::Fingerprint {
     let mut canonical = String::with_capacity(statement.len());
     let mut start = 0;
     for (offset, _) in statement.match_indices('(') {
-        let before = statement[..offset].trim_end();
-        let prefix = before.trim_end_matches(|ch: char| ch.is_ascii_digit());
         canonical.push_str(&statement[start..offset]);
-        if prefix.len() != before.len()
-            && !prefix.ends_with(|ch: char| ch.is_alphanumeric() || ch == '_')
-        {
+        if ends_with_numeric_factor(&statement[..offset]) {
             canonical.push('*');
         }
         start = offset;
     }
     canonical.push_str(&statement[start..]);
     dedup::fingerprint(&canonical)
+}
+
+fn ends_with_numeric_factor(before_group: &str) -> bool {
+    let before_group = before_group.trim_end();
+    let prefix = before_group.trim_end_matches(|ch: char| ch.is_ascii_digit());
+    if prefix.len() == before_group.len() {
+        return false;
+    }
+    !prefix.ends_with(|ch: char| ch.is_alphanumeric() || ch == '_')
 }
 
 /// Join every string leaf into `text` and collect `problem_id` values.
