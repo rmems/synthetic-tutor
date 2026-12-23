@@ -143,9 +143,30 @@ impl HeldOutItem {
             statement: value
                 .get("statement")
                 .and_then(serde_json::Value::as_str)
-                .map(dedup::fingerprint),
+                .map(statement_fingerprint),
         }
     }
+}
+
+/// Canonicalize a numeric factor before a group while parentheses are still
+/// present. This equates 4(x + 1) and 4*(x + 1) without erasing operators or
+/// changing calls with digit-suffixed identifiers such as f2(x).
+fn statement_fingerprint(statement: &str) -> dedup::Fingerprint {
+    let mut canonical = String::with_capacity(statement.len());
+    let mut start = 0;
+    for (offset, _) in statement.match_indices('(') {
+        let before = statement[..offset].trim_end();
+        let prefix = before.trim_end_matches(|ch: char| ch.is_ascii_digit());
+        canonical.push_str(&statement[start..offset]);
+        if prefix.len() != before.len()
+            && !prefix.ends_with(|ch: char| ch.is_alphanumeric() || ch == '_')
+        {
+            canonical.push('*');
+        }
+        start = offset;
+    }
+    canonical.push_str(&statement[start..]);
+    dedup::fingerprint(&canonical)
 }
 
 /// Join every string leaf into `text` and collect `problem_id` values.
@@ -241,7 +262,7 @@ fn contamination(row: &dedup::Fingerprinted, heldout: &HeldOut) -> Option<(&'sta
         .checked
         .problem
         .as_ref()
-        .map(|problem| dedup::fingerprint(&problem.statement));
+        .map(|problem| statement_fingerprint(&problem.statement));
     if let Some(fingerprint) = &statement
         && let Some(item) = heldout.items.iter().find(|item| {
             item.statement
@@ -403,6 +424,43 @@ mod tests {
         }));
         let (code, _) = contamination(&row, &heldout).expect("same problem in Unicode notation");
         assert_eq!(code, "heldout_exact_match");
+    }
+
+    #[test]
+    fn grouped_coefficient_normalization_preserves_identifiers() {
+        assert_eq!(
+            statement_fingerprint("f2(x) + 42 (x - 1)").document,
+            dedup::normalize("f2(x) + 42*(x - 1)")
+        );
+    }
+
+    #[test]
+    fn grouped_coefficient_spellings_match_the_frozen_chain_prompt() {
+        let chain: serde_json::Value =
+            include_str!("../../../evals/heldout/derivative-readiness-v1.jsonl")
+                .lines()
+                .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+                .find(|item| item["problem_id"] == "derivative-readiness-v1/chain")
+                .unwrap();
+        let statement = chain["statement"].as_str().unwrap();
+        let explicit = statement.replace("4(4 - 3t)^3", "4*(4 - 3t)^3");
+        assert_ne!(explicit, statement);
+        let heldout = heldout_with(chain);
+
+        let mut row = candidate();
+        for (variant, expected) in [
+            (explicit.clone(), Some("heldout_exact_match")),
+            (format!("Briefly: {explicit}"), Some("heldout_near_match")),
+            (explicit.replace("4*(4 - 3t)", "5*(4 - 3t)"), None),
+            (explicit.replace("4*(4 - 3t)", "4*(4 + 3t)"), None),
+        ] {
+            row.checked.problem.as_mut().unwrap().statement = variant;
+            row.fingerprint = dedup::fingerprint(&dedup::document(&row.checked));
+            assert_eq!(
+                contamination(&row, &heldout).map(|(code, _)| code),
+                expected
+            );
+        }
     }
 
     #[test]
