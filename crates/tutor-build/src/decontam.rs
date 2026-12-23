@@ -465,6 +465,7 @@ mod tests {
         assert_ne!(explicit, statement);
         let bracketed = statement.replace("4(4 - 3t)", "4[4 - 3t]");
         let ungrouped_base = statement.replace("(4 - 3t)^4", "4 - 3t^4");
+        let grouped_literal_exponent = statement.replace("(4 - 3t)^4", "(4 - 3t)^(4)");
         let heldout = heldout_with(chain);
 
         let mut row = candidate();
@@ -484,6 +485,7 @@ mod tests {
             (explicit.replace("4*(4 - 3t)", "4*(4 + 3t)"), None),
             (explicit.replace("4*(4 - 3t)^3", "4*4 - 3t^3"), None),
             (ungrouped_base, None),
+            (grouped_literal_exponent, Some("heldout_near_match")),
         ] {
             row.checked.problem.as_mut().unwrap().statement = variant;
             row.fingerprint = dedup::fingerprint(&dedup::document(&row.checked));

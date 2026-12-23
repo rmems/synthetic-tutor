@@ -312,20 +312,23 @@ fn math_tokens(document: &str) -> Vec<&str> {
     let tokens: Vec<_> = document.split_ascii_whitespace().collect();
     let mut keep = vec![true; tokens.len()];
     let mut opens = Vec::new();
+    let mut operators_seen = 0;
     for (index, &token) in tokens.iter().enumerate() {
         match token {
             "(" => {
                 keep[index] = false;
-                opens.push(index);
+                opens.push((index, operators_seen));
             }
             ")" => {
                 keep[index] = false;
-                if let Some(open) = opens.pop() {
-                    let grouped = has_arithmetic_context(&tokens, open, index);
+                if let Some((open, operators_at_open)) = opens.pop() {
+                    let compound = operators_seen > operators_at_open;
+                    let grouped = compound && has_arithmetic_context(&tokens, open, index);
                     keep[open] = grouped;
                     keep[index] = grouped;
                 }
             }
+            "+" | "-" | "*" | "/" | "^" => operators_seen += 1,
             _ => {}
         }
     }
