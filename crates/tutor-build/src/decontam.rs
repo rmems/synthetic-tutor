@@ -149,15 +149,16 @@ impl HeldOutItem {
 }
 
 /// Canonicalize a numeric factor before a group while parentheses are still
-/// present. This equates 4(x + 1) and 4*(x + 1) without erasing operators or
-/// changing calls with digit-suffixed identifiers such as f2(x).
+/// present. This equates 4(x + 1), 4*(x + 1) and equivalent adjacent
+/// factors without changing digit-suffixed identifiers such as f2(x).
 fn statement_fingerprint(statement: &str) -> dedup::Fingerprint {
     let grouped = statement.replace('[', "(").replace(']', ")");
     let mut canonical = String::with_capacity(grouped.len());
     let mut start = 0;
     for (offset, _) in grouped.match_indices('(') {
         let segment = &grouped[start..offset];
-        if ends_with_numeric_factor(&grouped[..offset]) {
+        let factor_before = segment.ends_with(')') || ends_with_numeric_factor(&grouped[..offset]);
+        if factor_before && starts_math_group(&grouped[offset + 1..]) {
             canonical.push_str(segment.trim_end());
             canonical.push('*');
         } else {
@@ -167,6 +168,14 @@ fn statement_fingerprint(statement: &str) -> dedup::Fingerprint {
     }
     canonical.push_str(&grouped[start..]);
     dedup::fingerprint_statement(&canonical)
+}
+
+fn starts_math_group(after_open: &str) -> bool {
+    let group = after_open.split(')').next().unwrap_or_default().trim();
+    if group.len() == 1 {
+        return group.starts_with(|ch: char| ch.is_ascii_alphanumeric());
+    }
+    group.contains(['+', '-', '−', '*', '×', '/', '÷', '^', '='])
 }
 
 fn ends_with_numeric_factor(before_group: &str) -> bool {
@@ -449,16 +458,12 @@ mod tests {
 
     #[test]
     fn grouped_coefficient_spellings_match_the_frozen_chain_prompt() {
-        let chain: serde_json::Value =
-            include_str!("../../../evals/heldout/derivative-readiness-v1.jsonl")
-                .lines()
-                .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
-                .find(|item| item["problem_id"] == "derivative-readiness-v1/chain")
-                .unwrap();
+        let chain = frozen_derivative_prompt("derivative-readiness-v1/chain");
         let statement = chain["statement"].as_str().unwrap();
         let explicit = statement.replace("4(4 - 3t)^3", "4*(4 - 3t)^3");
         assert_ne!(explicit, statement);
         let bracketed = statement.replace("4(4 - 3t)", "4[4 - 3t]");
+        let ungrouped_base = statement.replace("(4 - 3t)^4", "4 - 3t^4");
         let heldout = heldout_with(chain);
 
         let mut row = candidate();
@@ -470,9 +475,14 @@ mod tests {
                 format!("{explicit} (Show your work.)"),
                 Some("heldout_near_match"),
             ),
+            (
+                format!("Question 1 (2 points): {explicit}"),
+                Some("heldout_near_match"),
+            ),
             (explicit.replace("4*(4 - 3t)", "5*(4 - 3t)"), None),
             (explicit.replace("4*(4 - 3t)", "4*(4 + 3t)"), None),
             (explicit.replace("4*(4 - 3t)^3", "4*4 - 3t^3"), None),
+            (ungrouped_base, None),
         ] {
             row.checked.problem.as_mut().unwrap().statement = variant;
             row.fingerprint = dedup::fingerprint(&dedup::document(&row.checked));
@@ -481,6 +491,30 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn adjacent_factors_match_the_frozen_product_prompt() {
+        let product = frozen_derivative_prompt("derivative-readiness-v1/product");
+        let statement = product["statement"].as_str().unwrap();
+        let explicit = statement.replace(")(x^3 + 2)", ")*(x^3 + 2)");
+        assert_ne!(explicit, statement);
+
+        let mut row = candidate();
+        row.checked.problem.as_mut().unwrap().statement = explicit;
+        row.fingerprint = dedup::fingerprint(&dedup::document(&row.checked));
+        assert_eq!(
+            contamination(&row, &heldout_with(product)).map(|(code, _)| code),
+            Some("heldout_exact_match")
+        );
+    }
+
+    fn frozen_derivative_prompt(id: &str) -> serde_json::Value {
+        include_str!("../../../evals/heldout/derivative-readiness-v1.jsonl")
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .find(|item| item["problem_id"] == id)
+            .unwrap()
     }
 
     #[test]

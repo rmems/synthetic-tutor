@@ -306,28 +306,40 @@ impl<'a> MathTokens<'a> {
     }
 }
 
-/// Keep the grouping of explicit products in the math signature. Other
-/// parentheses can enclose prose, and historically did not affect the signature.
+/// Preserve grouping for factors and exponent bases. Parentheses with no such
+/// context can enclose prose and leave the previous signature intact.
 fn math_tokens(document: &str) -> Vec<&str> {
-    let mut tokens = Vec::new();
-    let mut previous = "";
-    let mut product_depth = 0;
-    for token in document.split_ascii_whitespace() {
+    let tokens: Vec<_> = document.split_ascii_whitespace().collect();
+    let mut keep = vec![true; tokens.len()];
+    let mut opens = Vec::new();
+    for (index, &token) in tokens.iter().enumerate() {
         match token {
-            "(" if product_depth > 0 || previous == "*" => {
-                product_depth += 1;
-                tokens.push(token);
+            "(" => {
+                keep[index] = false;
+                opens.push(index);
             }
-            ")" if product_depth > 0 => {
-                product_depth -= 1;
-                tokens.push(token);
+            ")" => {
+                keep[index] = false;
+                if let Some(open) = opens.pop() {
+                    let grouped = is_factor_or_exponent_base(&tokens, open, index);
+                    keep[open] = grouped;
+                    keep[index] = grouped;
+                }
             }
-            "(" | ")" => {}
-            _ => tokens.push(token),
+            _ => {}
         }
-        previous = token;
     }
     tokens
+        .into_iter()
+        .zip(keep)
+        .filter_map(|(token, keep)| keep.then_some(token))
+        .collect()
+}
+
+fn is_factor_or_exponent_base(tokens: &[&str], open: usize, close: usize) -> bool {
+    let before = tokens.get(open.wrapping_sub(1));
+    let after = tokens.get(close + 1);
+    matches!(before, Some(&("*" | "/"))) || matches!(after, Some(&("*" | "/" | "^")))
 }
 
 fn function_name(token: &str) -> bool {
