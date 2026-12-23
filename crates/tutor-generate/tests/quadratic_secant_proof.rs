@@ -265,10 +265,20 @@ fn julia_checks_planted_secant_claims_against_the_exact_limit() {
             "ok",
         ));
     }
-    let p = draw(1).unwrap();
+    cases.extend(invalid_secant_claims(&draw(1).unwrap()));
+    let (frames, expected): (Vec<_>, Vec<_>) = cases.into_iter().unzip();
+    assert_eq!(
+        verify_in_julia("quadratic_secant_verifier.jl", &frames),
+        expected
+    );
+}
+
+fn invalid_secant_claims(p: &SecantProblem) -> [(String, &'static str); 5] {
+    let secant = MisconceptionId::DerivativesSecantAsTangent;
+    let undefined = MisconceptionId::DerivativesUndefinedQuotientImpliesNoLimit;
     let frame = p.proof_frame();
     let sample = p.samples[1];
-    let cases_with_errors = [
+    [
         (
             format!(
                 "{frame} {} exact_from_secant 0 1 {}",
@@ -311,13 +321,7 @@ fn julia_checks_planted_secant_claims_against_the_exact_limit() {
             ),
             "wrong_planted_label",
         ),
-    ];
-    cases.extend(cases_with_errors);
-    let (frames, expected): (Vec<_>, Vec<_>) = cases.into_iter().unzip();
-    assert_eq!(
-        verify_in_julia("quadratic_secant_verifier.jl", &frames),
-        expected
-    );
+    ]
 }
 
 fn verify_in_julia(script: &str, frames: &[String]) -> Vec<String> {
