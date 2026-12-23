@@ -152,17 +152,21 @@ impl HeldOutItem {
 /// present. This equates 4(x + 1) and 4*(x + 1) without erasing operators or
 /// changing calls with digit-suffixed identifiers such as f2(x).
 fn statement_fingerprint(statement: &str) -> dedup::Fingerprint {
-    let mut canonical = String::with_capacity(statement.len());
+    let grouped = statement.replace('[', "(").replace(']', ")");
+    let mut canonical = String::with_capacity(grouped.len());
     let mut start = 0;
-    for (offset, _) in statement.match_indices('(') {
-        canonical.push_str(&statement[start..offset]);
-        if ends_with_numeric_factor(&statement[..offset]) {
+    for (offset, _) in grouped.match_indices('(') {
+        let segment = &grouped[start..offset];
+        if ends_with_numeric_factor(&grouped[..offset]) {
+            canonical.push_str(segment.trim_end());
             canonical.push('*');
+        } else {
+            canonical.push_str(segment);
         }
         start = offset;
     }
-    canonical.push_str(&statement[start..]);
-    dedup::fingerprint(&canonical)
+    canonical.push_str(&grouped[start..]);
+    dedup::fingerprint_statement(&canonical)
 }
 
 fn ends_with_numeric_factor(before_group: &str) -> bool {
@@ -251,11 +255,15 @@ fn contamination(row: &dedup::Fingerprinted, heldout: &HeldOut) -> Option<(&'sta
             format!("problem_id {problem_id:?} is held out by {}", item.origin),
         ));
     }
-    if let Some(item) = heldout
-        .items
-        .iter()
-        .find(|item| item.fingerprint.document == row.fingerprint.document)
-    {
+    let statement = row
+        .checked
+        .problem
+        .as_ref()
+        .map(|problem| statement_fingerprint(&problem.statement));
+    if let Some(item) = heldout.items.iter().find(|item| {
+        item.fingerprint.document == row.fingerprint.document
+            && !poses_different_math(item, statement.as_ref())
+    }) {
         return Some((
             "heldout_exact_match",
             format!("normalized text matches {}", item.origin),
@@ -263,11 +271,6 @@ fn contamination(row: &dedup::Fingerprinted, heldout: &HeldOut) -> Option<(&'sta
     }
     // An identical problem statement under a different `problem_id` still
     // contaminates; compare statements directly when both records have one.
-    let statement = row
-        .checked
-        .problem
-        .as_ref()
-        .map(|problem| statement_fingerprint(&problem.statement));
     if let Some(fingerprint) = &statement
         && let Some(item) = heldout.items.iter().find(|item| {
             item.statement
@@ -433,10 +436,15 @@ mod tests {
 
     #[test]
     fn grouped_coefficient_normalization_preserves_identifiers() {
-        assert_eq!(
-            statement_fingerprint("f2(x) + 42 (x - 1)").document,
-            dedup::normalize("f2(x) + 42*(x - 1)")
-        );
+        let expected = dedup::fingerprint_statement("f2(x) + 42*(x - 1) + 3*(x + 1)");
+        for statement in [
+            "f2(x) + 42(x - 1) + 3(x + 1)",
+            "f2(x) + 42 (x - 1) + 3 (x + 1)",
+            "f2(x) + 42[x - 1] + 3[x + 1]",
+            "f2(x) + 42 * (x - 1) + 3 * (x + 1)",
+        ] {
+            assert_eq!(statement_fingerprint(statement).document, expected.document);
+        }
     }
 
     #[test]
@@ -450,14 +458,17 @@ mod tests {
         let statement = chain["statement"].as_str().unwrap();
         let explicit = statement.replace("4(4 - 3t)^3", "4*(4 - 3t)^3");
         assert_ne!(explicit, statement);
+        let bracketed = statement.replace("4(4 - 3t)", "4[4 - 3t]");
         let heldout = heldout_with(chain);
 
         let mut row = candidate();
         for (variant, expected) in [
             (explicit.clone(), Some("heldout_exact_match")),
+            (bracketed, Some("heldout_exact_match")),
             (format!("Briefly: {explicit}"), Some("heldout_near_match")),
             (explicit.replace("4*(4 - 3t)", "5*(4 - 3t)"), None),
             (explicit.replace("4*(4 - 3t)", "4*(4 + 3t)"), None),
+            (explicit.replace("4*(4 - 3t)^3", "4*4 - 3t^3"), None),
         ] {
             row.checked.problem.as_mut().unwrap().statement = variant;
             row.fingerprint = dedup::fingerprint(&dedup::document(&row.checked));

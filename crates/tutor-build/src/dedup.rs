@@ -129,10 +129,16 @@ const MATH_OPERATORS: &[char] = &['+', '-', '*', '/', '^', '=', '<', '>', '\''];
 /// Brackets, spacing and prose punctuation are rendering; operators and
 /// signs change the math.
 pub fn normalize(text: &str) -> String {
+    normalize_with(text, MATH_OPERATORS)
+}
+
+const STATEMENT_OPERATORS: &[char] = &['+', '-', '*', '/', '^', '=', '<', '>', '\'', '(', ')'];
+
+fn normalize_with(text: &str, operators: &[char]) -> String {
     let mut out = String::with_capacity(text.len());
     let mut pending_space = false;
     for ch in strip_emphasis(text).chars().map(fold_glyph) {
-        let Some(operator) = token_kind(ch) else {
+        let Some(operator) = token_kind(ch, operators) else {
             pending_space = true;
             continue;
         };
@@ -187,8 +193,8 @@ fn strip_emphasis(text: &str) -> String {
 
 /// `Some(is_operator)` for a character [`normalize`] keeps, `None` for a
 /// separator.
-fn token_kind(ch: char) -> Option<bool> {
-    if MATH_OPERATORS.contains(&ch) {
+fn token_kind(ch: char, operators: &[char]) -> Option<bool> {
+    if operators.contains(&ch) {
         Some(true)
     } else {
         ch.is_ascii_alphanumeric().then_some(false)
@@ -296,7 +302,7 @@ impl<'a> MathTokens<'a> {
     }
 
     fn operator(token: &str) -> bool {
-        token.chars().all(|ch| MATH_OPERATORS.contains(&ch))
+        token.chars().all(|ch| STATEMENT_OPERATORS.contains(&ch))
     }
 }
 
@@ -306,7 +312,16 @@ fn function_name(token: &str) -> bool {
 
 /// The fingerprint of already-normalized or raw `text`.
 pub fn fingerprint(text: &str) -> Fingerprint {
-    let document = normalize(text);
+    fingerprint_document(normalize(text))
+}
+
+/// Preserve parentheses when comparing problem statements, where grouping
+/// can change the posed expression even if every other token is identical.
+pub(crate) fn fingerprint_statement(text: &str) -> Fingerprint {
+    fingerprint_document(normalize_with(text, STATEMENT_OPERATORS))
+}
+
+fn fingerprint_document(document: String) -> Fingerprint {
     let shingles = shingles(&document);
     Fingerprint { document, shingles }
 }
