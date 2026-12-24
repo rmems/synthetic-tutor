@@ -353,25 +353,25 @@ fn close_group(tokens: &[&str], close: usize, groups: &mut Vec<(usize, u8)>, kee
     keep[open] = grouped;
     keep[close] = grouped;
 
-    if let Some(parent) = groups.last_mut() {
-        inherit_group_binding(tokens, (open, close), binding, grouped, parent);
+    if let Some(parent) = groups
+        .last_mut()
+        .filter(|parent| inherits_group_binding(tokens, (open, close), grouped, parent.0))
+    {
+        parent.1 = parent.1.min(binding);
     }
 }
 
-fn inherit_group_binding(
+fn inherits_group_binding(
     tokens: &[&str],
     (open, close): (usize, usize),
-    binding: u8,
     grouped: bool,
-    parent: &mut (usize, u8),
-) {
-    let wrapper = parent.0 + 1 == open && tokens.get(close + 1) == Some(&")");
+    parent_open: usize,
+) -> bool {
+    let wrapper = parent_open + 1 == open && tokens.get(close + 1) == Some(&")");
     // Flattening a product after a unary sign exposes its lower precedence.
     // A surrounding power still needs to group the whole signed product.
     let flattened_after_sign = !grouped && arithmetic_binding(tokens, open - 1) == Some(UNARY);
-    if wrapper || flattened_after_sign {
-        parent.1 = parent.1.min(binding);
-    }
+    wrapper || flattened_after_sign
 }
 
 const ADDITIVE: u8 = 1;
