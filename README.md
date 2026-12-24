@@ -1,39 +1,32 @@
-# AI-ML-SWE-synthetic-tutor
+# Synthetic Tutor
 
-Synthetic tutoring datasets for post-training. This repository is being
-built (see status below) to generate multi-turn tutoring dialogues — verified problems, synthetic student attempts
-with labelled misconceptions, and hint-ladder tutor turns — so a model learns
-to **tutor** (diagnose a mistake, ask a targeted question, give a graded hint)
-instead of only producing final answers. Sources are procedural generation
-plus open-weight / distillable teachers; datasets will ship as small
-per-family Hugging Face datasets.
+Synthetic Tutor builds educational datasets across disciplines, starting with mathematics.
+The [roadmap](https://github.com/rmems/synthetic-tutor/issues/4) separates two kinds of teaching data.
 
-Topics: synthetic data · post-training · distillation · tutor
+- **Continued pretraining (CPT)** uses worked instructional documents.
+  [Document generation](https://github.com/rmems/synthetic-tutor/issues/52) is planned.
+- **Supervised fine-tuning (SFT)** uses tutoring dialogues. The tutor diagnoses
+  a learner’s mistake, asks a targeted question and offers a hint before
+  showing a full solution.
 
-> **Status: pivot in progress** under the
-> [pivot epic (#4)](https://github.com/rmems/AI-ML-SWE-synthetic-tutor/issues/4).
-> The repo layout, Rust workspace, Julia math worker, ZMQ bridge, four seeded
-> derivative generators (power/product/chain rule, one Rust-native), and the
-> independent verification pipeline exist
-> ([#18](https://github.com/rmems/AI-ML-SWE-synthetic-tutor/issues/18)).
-> Student attempts, tutor dialogues, and QA do not exist yet; splits and
-> export exist for already-assembled dialogue rows (`tutor-build`, below);
-> anything not yet in the repo says *planned*. The pre-pivot Julia
-> playground lives in [`legacy/`](legacy/README.md).
+**Current pilot** — The Rust workspace and Julia worker support derivative
+exercises. The [offline smoke test](docs/derivative-pilot-smoke.md) covers
+four corrections and one confirmation using temporary fixtures.
+The [300-dialogue release](https://github.com/rmems/synthetic-tutor/issues/20)
+still needs production export, frozen splits and recorded quality checks.
+Each dataset type has [separate evaluation and release criteria](https://github.com/rmems/synthetic-tutor/issues/21).
 
----
+## What one tutoring row contains
 
-## What one row is
-
-Each dataset row is one tutoring dialogue in a standard chat format:
+Each SFT row is one tutoring dialogue in a standard chat format:
 
 - grounded in a problem whose correct answer has passed independent verification
 - a student attempt that is either correct or carries exactly one planted,
   taxonomy-labelled misconception
-  ([misconception taxonomy, #6](https://github.com/rmems/AI-ML-SWE-synthetic-tutor/issues/6))
+  ([misconception taxonomy, #6](https://github.com/rmems/synthetic-tutor/issues/6))
 - tutor turns that follow a defined hint ladder — diagnose first, then
   nudge → targeted question → partial worked step → full solution only as a
-  last resort ([dialogue schema + tutor policy, #13](https://github.com/rmems/AI-ML-SWE-synthetic-tutor/issues/13))
+  last resort ([dialogue schema + tutor policy, #13](https://github.com/rmems/synthetic-tutor/issues/13))
 - full provenance: generator, teacher (if any), verification result,
   curriculum topic, and rights status
 
@@ -57,26 +50,26 @@ Hugging Face export ◄── split ◄── QA ◄─────────�
 ```
 
 1. **Curriculum topic** — a row in the coverage matrix
-   ([#16](https://github.com/rmems/AI-ML-SWE-synthetic-tutor/issues/16)).
+   ([#16](https://github.com/rmems/synthetic-tutor/issues/16)).
 2. **Problem generator** — parameterised, seeded, produces the problem and its
-   answer together ([#18](https://github.com/rmems/AI-ML-SWE-synthetic-tutor/issues/18)).
+   answer together ([#18](https://github.com/rmems/synthetic-tutor/issues/18)).
 3. **Synthetic student attempt** — correct, or wrong with one planted
    misconception at graded difficulty
-   ([#19](https://github.com/rmems/AI-ML-SWE-synthetic-tutor/issues/19)).
+   ([#19](https://github.com/rmems/synthetic-tutor/issues/19)).
 4. **Tutor dialogue** — hint-ladder turns per the tutor policy
-   ([#13](https://github.com/rmems/AI-ML-SWE-synthetic-tutor/issues/13)).
+   ([#13](https://github.com/rmems/synthetic-tutor/issues/13)).
 5. **Verification** — the answer is checked independently of the generator
-   ([#18](https://github.com/rmems/AI-ML-SWE-synthetic-tutor/issues/18)).
+   ([#18](https://github.com/rmems/synthetic-tutor/issues/18)).
 6. **QA** — sampled human review with recorded verdicts
-   ([#21](https://github.com/rmems/AI-ML-SWE-synthetic-tutor/issues/21)).
+   ([#21](https://github.com/rmems/synthetic-tutor/issues/21)).
 7. **Split** — dedup, decontamination against the held-out eval set, frozen
    train / validation / test splits
-   ([#8](https://github.com/rmems/AI-ML-SWE-synthetic-tutor/issues/8)).
+   ([#8](https://github.com/rmems/synthetic-tutor/issues/8)).
 8. **Hugging Face export** — one dataset per family
-   ([#21](https://github.com/rmems/AI-ML-SWE-synthetic-tutor/issues/21)).
+   ([#21](https://github.com/rmems/synthetic-tutor/issues/21)).
 
 Every batch leaves a run-log manifest
-([#7](https://github.com/rmems/AI-ML-SWE-synthetic-tutor/issues/7)): each
+([#7](https://github.com/rmems/synthetic-tutor/issues/7)): each
 `tutor-generate` run or simulate appends one hash-chained entry to
 `run-log.jsonl` next to the batch (`schemas/run-log.schema.json`), and
 batches run one family at a time on the cadence in
@@ -88,14 +81,14 @@ batches run one family at a time on the cadence in
 
 | Role | Choice |
 |------|--------|
-| Pipeline (generators, verification harness, student simulator, assembly, export) | **Rust**, in a Cargo workspace (`crates/`). Schema types, the ZMQ client, the `tutor-generate` generator registry + pipeline, and `tutor-verify` verification, and the seeded student simulator exist; assembly and export are *planned*. |
+| Pipeline (generators, verification harness, student simulator, assembly, export) | **Rust**, in a Cargo workspace (`crates/`). Schema types, the ZMQ client, the `tutor-generate` generator registry + pipeline, and `tutor-verify` verification, and the seeded student simulator exist. `tutor-build` splits and exports assembled rows. |
 | Math-heavy generation and checking (symbolic / numeric work simpler in Julia) | **Julia** math workers, driven by the Rust pipeline over **ZMQ** (REQ/REP, JSON payloads) — the same Rust `zmq` ↔ Julia `ZMQ.jl` bridge used in [Limen-Capital](https://github.com/rmems/Limen-Capital) and [DendriteTrader.jl](https://github.com/rmems/DendriteTrader.jl). Julia is a math engine, not a second pipeline. The worker is `TutorMath` in `math-julia/` (protocol `tutor-math/1`, ops `ping` / `generate_problem` / `verify_answer`); it serves the polynomial, product-rule, and chain-rule generators plus the Julia-side verifier. |
 | Teachers | **Direct Hyperagent** is the primary dialogue-surface channel. Select one exact displayed model from [the rights registry](docs/rights.md). Training and release export require approval per model. OpenRouter exact 1017 is a pending reference/fallback. Verified problems and the student simulator supply answer and misconception truth. |
 | Python | Not a pipeline language here. It returns later as a *target* language students are tutored in. |
 
 **Rights rule: no terms snapshot, no generation.** No row may be generated
 from a source without an `allowed` entry and a pinned terms snapshot in the
-rights registry ([#17](https://github.com/rmems/AI-ML-SWE-synthetic-tutor/issues/17)).
+rights registry ([#17](https://github.com/rmems/synthetic-tutor/issues/17)).
 Blocked sources are listed as blocked, not omitted.
 
 This repo is a tutoring-only spin-out that reuses the provenance, rights, and
@@ -107,21 +100,21 @@ it does not rebuild a general-purpose factory.
 
 ## How a row is verified
 
-This is the policy the pipeline enforces; `crates/tutor-verify` implements it for every registered generator ([#18](https://github.com/rmems/AI-ML-SWE-synthetic-tutor/issues/18)). No unverified answer ships. Problem generators emit a problem and its answer
+This is the policy the pipeline enforces; `crates/tutor-verify` implements it for every registered generator ([#18](https://github.com/rmems/synthetic-tutor/issues/18)). No unverified answer ships. Problem generators emit a problem and its answer
 together with a replay seed; a separate verification pass then checks that
 answer by an independent method — always on the opposite side of the Rust /
 Julia ZMQ boundary from the generator, so the check is never the generator
 grading itself — and records the method on the verified row. Problems that
 fail are rejected with a reason code into `rejected/` and never ship.
 Details:
-[problem generators + verification pipeline (#18)](https://github.com/rmems/AI-ML-SWE-synthetic-tutor/issues/18).
+[problem generators + verification pipeline (#18)](https://github.com/rmems/synthetic-tutor/issues/18).
 
 ---
 
 ## Synthetic student attempts
 
 The simulator is the Rust procedural core required by
-[#19](https://github.com/rmems/AI-ML-SWE-synthetic-tutor/issues/19). It starts
+[#19](https://github.com/rmems/synthetic-tutor/issues/19). It starts
 from a verified `Problem`, never invents symbolic math in Rust, and replays
 the exact-integer problem trace before use so a stale or fabricated verification
 record cannot ship. It either:
@@ -187,7 +180,7 @@ cross-check against the verified problems file), decontamination against
 `evals/heldout/` (input-only, run before dedup so a contaminated row cannot
 displace a clean near-duplicate), dedup (exact + near on normalized problem
 and dialogue text), a deterministic frozen split, and chat-JSONL
-export ([#8](https://github.com/rmems/AI-ML-SWE-synthetic-tutor/issues/8)).
+export ([#8](https://github.com/rmems/synthetic-tutor/issues/8)).
 
 ```sh
 cargo run -p tutor-build --bin tutor-build -- build \
@@ -232,7 +225,7 @@ datasets/<family>/
 Two pieces are deliberately not in this slice: assembling `DialogueRow`s
 from verified problems + raw student attempts (needs tutor-turn content —
 a teacher model or new templates), and the Hugging Face publish step
-([#21](https://github.com/rmems/AI-ML-SWE-synthetic-tutor/issues/21)); the
+([#21](https://github.com/rmems/synthetic-tutor/issues/21)); the
 `{split}.jsonl` + manifest layout is what a later HF export consumes.
 
 ---
@@ -241,21 +234,40 @@ a teacher model or new templates), and the Hugging Face publish step
 
 Math comes first (most mechanically verifiable), then ML math, then tutoring
 datasets for other programming languages. Status values come from the
-[curriculum coverage matrix (#16)](https://github.com/rmems/AI-ML-SWE-synthetic-tutor/issues/16),
+[curriculum coverage matrix (#16)](https://github.com/rmems/synthetic-tutor/issues/16),
 not from this README; until the matrix exists, no family has a status.
 
 | Family / slice | Issue | Status |
 |----------------|-------|--------|
-| Pilot: derivative misconceptions | [#20](https://github.com/rmems/AI-ML-SWE-synthetic-tutor/issues/20) | per coverage matrix (pending #16) |
-| Calculus I | [#11](https://github.com/rmems/AI-ML-SWE-synthetic-tutor/issues/11) | per coverage matrix (pending #16) |
-| ↳ slice: derivative definition — secant to tangent | [#15](https://github.com/rmems/AI-ML-SWE-synthetic-tutor/issues/15) | per coverage matrix (pending #16) |
-| Precalculus | [#10](https://github.com/rmems/AI-ML-SWE-synthetic-tutor/issues/10) | per coverage matrix (pending #16) |
-| ↳ slice: function transformations | [#14](https://github.com/rmems/AI-ML-SWE-synthetic-tutor/issues/14) | per coverage matrix (pending #16) |
-| ML math | [#12](https://github.com/rmems/AI-ML-SWE-synthetic-tutor/issues/12) | per coverage matrix (pending #16) |
+| Pilot: derivative misconceptions | [#20](https://github.com/rmems/synthetic-tutor/issues/20) | per coverage matrix (pending #16) |
+| Calculus I | [#11](https://github.com/rmems/synthetic-tutor/issues/11) | per coverage matrix (pending #16) |
+| ↳ slice: derivative definition — secant to tangent | [#15](https://github.com/rmems/synthetic-tutor/issues/15) | per coverage matrix (pending #16) |
+| Precalculus | [#10](https://github.com/rmems/synthetic-tutor/issues/10) | per coverage matrix (pending #16) |
+| ↳ slice: function transformations | [#14](https://github.com/rmems/synthetic-tutor/issues/14) | per coverage matrix (pending #16) |
+| ML math | [#12](https://github.com/rmems/synthetic-tutor/issues/12) | per coverage matrix (pending #16) |
 
-The repo name says AI / ML / SWE, but current coverage is math and ML math
-only; programming-language families are planned after the math pipeline is
-proven.
+### Planned curriculum
+
+Use the [coverage matrix](curriculum/coverage-matrix.md) to check which
+families have evidence. The following tracks describe future work.
+
+- [Computer science, AI/ML and software engineering](https://github.com/rmems/synthetic-tutor/issues/35)
+- [Natural and computational sciences](https://github.com/rmems/synthetic-tutor/issues/59) and [engineering](https://github.com/rmems/synthetic-tutor/issues/63)
+- [Humanities and social sciences](https://github.com/rmems/synthetic-tutor/issues/64)
+- [Languages, literature and communication](https://github.com/rmems/synthetic-tutor/issues/65)
+- [Economics, business, law and civics](https://github.com/rmems/synthetic-tutor/issues/66)
+- [Arts, creative practice and practical skills](https://github.com/rmems/synthetic-tutor/issues/67)
+
+The [evidence framework](https://github.com/rmems/synthetic-tutor/issues/61)
+distinguishes exact checks from source evidence and rubric judgments.
+For example, a history exercise can accept two interpretations while
+rejecting a fabricated quotation. [Learning objectives and prerequisites](https://github.com/rmems/synthetic-tutor/issues/62)
+will guide the level of help a learner receives.
+
+MedSynth covers clinical education, Euthymia covers emotional resilience
+and NeuroGenesis produces numerical SNN data.
+
+### Proposing a family
 
 New families start with a spec, not code:
 
@@ -263,15 +275,15 @@ New families start with a spec, not code:
    misconception id must already be in `schemas/taxonomy.yaml` and every
    topic in `curriculum/coverage-matrix.md`, because the spec's pre-flight
    checks them. Land any missing id first via the
-   [taxonomy-entry form](https://github.com/rmems/AI-ML-SWE-synthetic-tutor/issues/new?template=taxonomy-entry.yml),
+   [taxonomy-entry form](https://github.com/rmems/synthetic-tutor/issues/new?template=taxonomy-entry.yml),
    and any missing topic in the matrix.
 2. **Open a generation spec that links them** — the
-   [generation-spec issue form](https://github.com/rmems/AI-ML-SWE-synthetic-tutor/issues/new?template=generation-spec.yml)
+   [generation-spec issue form](https://github.com/rmems/synthetic-tutor/issues/new?template=generation-spec.yml)
    is the contract; no generation work starts on a family without it.
 3. **Generation issues follow from the spec** — a teacher named in a spec
    needs an `allowed` [rights-registry](docs/rights.md) entry; one without
    it is a blocker, not a TODO. Family releases use the
-   [dataset-release form](https://github.com/rmems/AI-ML-SWE-synthetic-tutor/issues/new?template=dataset-release.yml).
+   [dataset-release form](https://github.com/rmems/synthetic-tutor/issues/new?template=dataset-release.yml).
 
 ---
 
@@ -347,4 +359,4 @@ records what moved, what was reused, and why.
 | `legacy/NeuroMathPlayground/test/runtests.jl` | Playground test suite (`julia --project=legacy/NeuroMathPlayground -e 'using Pkg; Pkg.test()'`) |
 
 The full pre-pivot README is preserved at
-[`6198dea`](https://github.com/rmems/AI-ML-SWE-synthetic-tutor/blob/6198dea/README.md).
+[`6198dea`](https://github.com/rmems/synthetic-tutor/blob/6198dea/README.md).
