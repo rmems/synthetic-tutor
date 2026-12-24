@@ -209,7 +209,7 @@ fn push_separator(out: &mut String) {
 }
 
 /// The ASCII operator a Unicode math glyph means, else `ch` unchanged.
-fn fold_glyph(ch: char) -> char {
+pub(crate) fn fold_glyph(ch: char) -> char {
     match ch {
         '\u{2212}' | '\u{2010}' | '\u{2011}' | '\u{2012}' | '\u{2013}' | '\u{2014}'
         | '\u{FE63}' | '\u{FF0D}' => '-',
@@ -306,30 +306,44 @@ impl<'a> MathTokens<'a> {
     }
 }
 
-/// Preserve grouping around arithmetic operators. Parentheses with no such
-/// context can enclose prose and leave the previous signature intact.
+/// Remove groups whose outer operator binds tightly enough without them.
+/// Track only operators at the group's own depth so nested powers and signed
+/// literals are classified by their outer operator.
 fn math_tokens(document: &str) -> Vec<&str> {
     let tokens: Vec<_> = document.split_ascii_whitespace().collect();
     let mut keep = vec![true; tokens.len()];
-    let mut opens = Vec::new();
-    let mut operators_seen = 0;
+    let mut groups = Vec::<(usize, u8)>::new();
     for (index, &token) in tokens.iter().enumerate() {
         match token {
             "(" => {
                 keep[index] = false;
-                opens.push((index, operators_seen));
+                groups.push((index, u8::MAX));
             }
             ")" => {
                 keep[index] = false;
-                if let Some((open, operators_at_open)) = opens.pop() {
-                    let compound = operators_seen > operators_at_open;
-                    let grouped = compound && has_arithmetic_context(&tokens, open, index);
+                if let Some((open, binding)) = groups.pop() {
+                    let grouped = group_changes_binding(&tokens, open, index, binding);
                     keep[open] = grouped;
                     keep[index] = grouped;
+                    // A wrapper around a single group inherits its binding
+                    // unless another operator already defines the parent.
+                    if open > 0
+                        && tokens[open - 1] == "("
+                        && tokens.get(index + 1) == Some(&")")
+                        && let Some(parent) = groups.last_mut()
+                    {
+                        // Transfer the check to the outside of the wrapper.
+                        parent.1 = binding;
+                    }
                 }
             }
-            "+" | "-" | "*" | "/" | "^" => operators_seen += 1,
-            _ => {}
+            _ => {
+                if let Some(group) = groups.last_mut()
+                    && let Some(binding) = arithmetic_binding(&tokens, index)
+                {
+                    group.1 = group.1.min(binding);
+                }
+            }
         }
     }
     tokens
@@ -339,11 +353,33 @@ fn math_tokens(document: &str) -> Vec<&str> {
         .collect()
 }
 
-fn has_arithmetic_context(tokens: &[&str], open: usize, close: usize) -> bool {
-    let before = tokens.get(open.wrapping_sub(1));
-    let after = tokens.get(close + 1);
-    let arithmetic = |token: &&str| matches!(*token, "+" | "-" | "*" | "/" | "^");
-    [before, after].into_iter().flatten().any(arithmetic)
+const ADDITIVE: u8 = 1;
+const MULTIPLICATIVE: u8 = 2;
+const UNARY: u8 = 3;
+const POWER: u8 = 4;
+
+fn arithmetic_binding(tokens: &[&str], index: usize) -> Option<u8> {
+    match tokens.get(index).copied()? {
+        "+" | "-" => match index.checked_sub(1).and_then(|i| tokens.get(i)) {
+            None | Some(&("(" | "+" | "-" | "*" | "/" | "^" | "=" | "<" | ">")) => Some(UNARY),
+            _ => Some(ADDITIVE),
+        },
+        "*" | "/" => Some(MULTIPLICATIVE),
+        "^" => Some(POWER),
+        _ => None,
+    }
+}
+
+fn group_changes_binding(tokens: &[&str], open: usize, close: usize, binding: u8) -> bool {
+    let left = open
+        .checked_sub(1)
+        .and_then(|i| arithmetic_binding(tokens, i));
+    let right = arithmetic_binding(tokens, close + 1);
+    // Additive and multiplicative operators associate to the left, and
+    // exponentiation associates to the right. Keep same-precedence groups
+    // on the side where dropping them could change the expression.
+    left.is_some_and(|left| left > binding || (left == binding && left <= MULTIPLICATIVE))
+        || right.is_some_and(|right| right > binding || (right == binding && right == POWER))
 }
 
 fn function_name(token: &str) -> bool {
@@ -437,6 +473,27 @@ mod tests {
         );
         assert_eq!(normalize("  A\n\nB  "), "a b");
         assert_eq!(normalize(""), "");
+    }
+
+    #[test]
+    fn math_signatures_preserve_arithmetic_binding() {
+        for (grouped, ungrouped) in [
+            ("(-29)^2", "-29^2"),
+            ("3x^2 - (2x + 5)", "3x^2 - 2x + 5"),
+            ("(e^2)^x", "e^2^x"),
+            ("-2/(3*y)", "-2/3*y"),
+            ("(4 - 3t)^4", "4 - 3t^4"),
+        ] {
+            let grouped = fingerprint_statement(grouped);
+            let ungrouped = fingerprint_statement(ungrouped);
+            assert_ne!(
+                math_signature(&grouped.document),
+                math_signature(&ungrouped.document),
+                "{} vs {}",
+                grouped.document,
+                ungrouped.document
+            );
+        }
     }
 
     #[test]

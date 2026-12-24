@@ -172,11 +172,29 @@ fn statement_fingerprint(statement: &str) -> dedup::Fingerprint {
 }
 
 fn starts_math_group(after_open: &str) -> bool {
-    let group = after_open.split(')').next().unwrap_or_default().trim();
-    if group.len() == 1 {
-        return group.starts_with(|ch: char| ch.is_ascii_alphanumeric());
-    }
-    group.contains(['+', '-', '−', '*', '×', '/', '÷', '^', '='])
+    let mut depth = 0;
+    let end = after_open.char_indices().find_map(|(offset, ch)| match ch {
+        '(' => {
+            depth += 1;
+            None
+        }
+        ')' if depth == 0 => Some(offset),
+        ')' => {
+            depth -= 1;
+            None
+        }
+        _ => None,
+    });
+    let Some(end) = end else {
+        return false;
+    };
+    let group = after_open[..end].trim();
+    let atom = group.trim_matches(|ch: char| ch == '(' || ch == ')' || ch.is_whitespace());
+    (atom.len() == 1 && atom.starts_with(|ch: char| ch.is_ascii_alphanumeric()))
+        || group
+            .chars()
+            .map(dedup::fold_glyph)
+            .any(|ch| "+-*/^=".contains(ch))
 }
 
 fn ends_with_numeric_factor(before_group: &str) -> bool {
@@ -492,6 +510,66 @@ mod tests {
             assert_eq!(
                 contamination(&row, &heldout).map(|(code, _)| code),
                 expected
+            );
+        }
+    }
+
+    #[test]
+    fn frozen_chain_accepts_equivalent_grouping_and_glyphs_as_duplicates() {
+        check_frozen_variants(
+            "chain",
+            "4(4 - 3t)^3",
+            &[
+                "4((4 - 3t)^3)",
+                "4(((4 - 3t))^3)",
+                "(4)(4 - 3t)^3",
+                "4((4) - 3t)^3",
+                "4(4 \u{2013} 3t)^3",
+                "4(4 \u{ff0d} 3t)^3",
+                "4\u{00d7}(4 \u{2212} 3t)^3",
+            ],
+            true,
+        );
+    }
+
+    #[test]
+    fn frozen_secant_distinguishes_notation_from_changed_math() {
+        check_frozen_variants("definition-secant", "-29/4", &["(-29)/4", "(-29/4)"], true);
+        check_frozen_variants("definition-secant", "-29/4", &["29/4", "-(29/4)^2"], false);
+        check_frozen_variants(
+            "definition-secant",
+            "3x^2 - 2x + 5",
+            &["(3x^2 - 2x) + 5", "3x^2 - (2x) + 5"],
+            true,
+        );
+        check_frozen_variants(
+            "definition-secant",
+            "3x^2 - 2x + 5",
+            &["3x^2 - (2x + 5)"],
+            false,
+        );
+        check_frozen_variants(
+            "definition-secant",
+            "determine the exact derivative.",
+            &["determine the exact derivative. (Show your work.)"],
+            true,
+        );
+    }
+
+    fn check_frozen_variants(item: &str, original: &str, variants: &[&str], overlaps: bool) {
+        let frozen = frozen_derivative_prompt(&format!("derivative-readiness-v1/{item}"));
+        let statement = frozen["statement"].as_str().unwrap().to_owned();
+        let heldout = heldout_with(frozen);
+        for variant in variants {
+            let mut row = candidate();
+            let replacement = statement.replace(original, variant);
+            assert_ne!(replacement, statement);
+            row.checked.problem.as_mut().unwrap().statement = replacement;
+            row.fingerprint = dedup::fingerprint(&dedup::document(&row.checked));
+            assert_eq!(
+                contamination(&row, &heldout).is_some(),
+                overlaps,
+                "{item}: {variant}"
             );
         }
     }
