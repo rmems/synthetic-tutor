@@ -354,7 +354,7 @@ fn close_group(tokens: &[&str], close: usize, groups: &mut Vec<(usize, u8)>, kee
     let Some((open, binding)) = groups.pop() else {
         return;
     };
-    let follows_function = open > 0 && is_standard_function(tokens[open - 1]);
+    let follows_function = has_standard_function_arguments(tokens, open, close);
     let grouped = follows_function || group_changes_binding(tokens, open, close, binding);
     keep[open] = grouped;
     keep[close] = grouped;
@@ -423,6 +423,35 @@ fn binds_before_group(operator: &str, precedence: u8, binding: u8) -> bool {
         _ => {}
     }
     precedence > binding || (precedence == binding && matches!(operator, "-" | "/"))
+}
+
+fn has_standard_function_arguments(tokens: &[&str], open: usize, close: usize) -> bool {
+    let Some(name) = open.checked_sub(1).and_then(|index| tokens.get(index)) else {
+        return false;
+    };
+    let arguments = &tokens[open + 1..close];
+    is_standard_function(name)
+        && arguments.iter().any(|word| is_scalar_atom(word))
+        && arguments
+            .iter()
+            .all(|word| MathTokens::operator(word) || is_math_word(word))
+}
+
+pub(crate) fn is_scalar_atom(word: &str) -> bool {
+    !word.is_empty()
+        && (word.bytes().all(|ch| ch.is_ascii_digit())
+            || has_implicit_coefficient(word)
+            || matches!(word.as_bytes(), [b'a'..=b'z' | b'A'..=b'Z']))
+}
+
+pub(crate) fn is_math_word(word: &str) -> bool {
+    if is_scalar_atom(word) {
+        return true;
+    }
+    match word.as_bytes() {
+        [b'a'..=b'z' | b'A'..=b'Z', rest @ ..] if rest.iter().all(u8::is_ascii_digit) => true,
+        _ => is_standard_function(word),
+    }
 }
 
 pub(crate) fn is_standard_function(word: &str) -> bool {

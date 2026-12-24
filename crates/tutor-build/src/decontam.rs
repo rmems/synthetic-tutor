@@ -207,12 +207,14 @@ fn inline_span_end(rest: &str, marker: u8, run: usize, before: &str) -> Option<u
         return None;
     }
     let line = rest.lines().next()?;
+    let follows_operand = run == 1 && marker != b'`' && ends_with_math_operand(before);
     line.match_indices(char::from(marker))
         .filter(|&(index, _)| index > 0 && line.as_bytes()[index - 1] != marker)
         .map(|(index, _)| index)
         .find(|&index| {
             marker_run(&line.as_bytes()[index..], marker) == run
                 && closes_inline_span(line, index, marker, run)
+                && (!follows_operand || is_prose_span(&line[..index]))
         })
 }
 
@@ -222,21 +224,22 @@ fn opens_emphasis(rest: &str, run: usize, before: &str) -> bool {
         .next_back()
         .is_none_or(|ch| ch.is_whitespace() || "([{:;,".contains(ch));
     let touches_content = rest.chars().next().is_some_and(|ch| !ch.is_whitespace());
-    if !at_boundary || !touches_content {
-        return false;
-    }
-    match run {
-        1 => !ends_with_math_operand(before),
-        2 => true,
-        _ => false,
-    }
+    run <= 2 && at_boundary && touches_content
+}
+
+fn is_prose_span(span: &str) -> bool {
+    span.split_ascii_whitespace()
+        .filter(|word| word.len() > 1 && word.bytes().all(|ch| ch.is_ascii_alphabetic()))
+        .filter(|word| !dedup::is_standard_function(word))
+        .nth(1)
+        .is_some()
 }
 
 fn ends_with_math_operand(before: &str) -> bool {
     let before = before.trim_end();
     let last_word = before.rsplit(|ch: char| !ch.is_ascii_alphanumeric()).next();
     before.ends_with([')', ']', '}'])
-        || last_word.is_some_and(is_scalar_atom)
+        || last_word.is_some_and(dedup::is_scalar_atom)
         || ends_with_numeric_factor(before)
 }
 
@@ -302,31 +305,14 @@ fn starts_math_group(after_open: &str) -> bool {
 fn is_math_group(group: &str) -> bool {
     let folded: String = group.chars().map(dedup::fold_glyph).collect();
     let atom = folded.trim_matches(|ch: char| ch == '(' || ch == ')' || ch.is_whitespace());
-    if is_scalar_atom(atom) {
+    if dedup::is_scalar_atom(atom) {
         return true;
     }
     let separator = |ch: char| ch.is_whitespace() || "()+-*/^=.".contains(ch);
     let mut words = folded.split(separator).filter(|word| !word.is_empty());
     folded.contains(['+', '-', '*', '/', '^', '=', '('])
-        && words.next().is_some_and(is_math_word)
-        && words.all(is_math_word)
-}
-
-fn is_scalar_atom(word: &str) -> bool {
-    !word.is_empty()
-        && (word.bytes().all(|ch| ch.is_ascii_digit())
-            || dedup::has_implicit_coefficient(word)
-            || matches!(word.as_bytes(), [b'a'..=b'z' | b'A'..=b'Z']))
-}
-
-fn is_math_word(word: &str) -> bool {
-    if is_scalar_atom(word) {
-        return true;
-    }
-    match word.as_bytes() {
-        [b'a'..=b'z' | b'A'..=b'Z', rest @ ..] if rest.iter().all(u8::is_ascii_digit) => true,
-        _ => dedup::is_standard_function(word),
-    }
+        && words.next().is_some_and(dedup::is_math_word)
+        && words.all(dedup::is_math_word)
 }
 
 fn matching_group_end(after_open: &str) -> Option<usize> {
@@ -729,6 +715,21 @@ mod tests {
                 statement_fingerprint(different).document
             );
         }
+    }
+
+    #[test]
+    fn prose_emphasis_after_a_number_matches_the_frozen_chain_prompt() {
+        check_frozen_variants("chain", "t = 1 using only", &["t = 1 *using only*"], true);
+    }
+
+    #[test]
+    fn prose_function_names_do_not_change_the_frozen_math() {
+        check_frozen_variants(
+            "chain",
+            "compute r'(1).",
+            &["compute r'(1). (See the log (optional).)"],
+            true,
+        );
     }
 
     #[test]
