@@ -29,3 +29,27 @@ input; it does not add a production wire operation.
 This proof does not authorize a derivative-definition generation batch.
 An approved scope/spec, production schema and verification wiring, the
 student and dialogue layers, held-out checks, and QA remain separate.
+
+## Planted claims and implicit derivative fixtures
+
+The same command checks each of the five seeded quadratics with left and
+right secant claims that mistake one correct finite slope for the exact
+derivative. It also checks the claim that the limit fails at a hole even
+though the nonzero-step quotient was simplified correctly. Julia recomputes
+the slopes and quotient terms from the original polynomial. The tests
+reject zero steps, incorrect arithmetic and a label paired with the wrong
+claim.
+
+The implicit test uses three invented conics of the form **ax² + by² = c**.
+Rust computes the slope by symbolic differentiation. Julia substitutes
+a line through the point into the original equation and checks that the
+coefficient of the line parameter is zero, using exact rational
+arithmetic. It then checks the nonzero residual caused by treating the
+inner rate of change as one, the effect of omitting dy/dx. Negative cases
+cover an off-curve point, a wrong slope or omission residual, a wrong
+label, a vertical tangent, a singular point and a unit-slope case where
+that omission is numerically hidden.
+
+These are structured test claims. Neither proof emits simulator attempts
+or dialogues, adds production wire or schema support, or consumes the
+[frozen eval partition](../evals/heldout/README.md).

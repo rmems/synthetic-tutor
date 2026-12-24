@@ -1,7 +1,8 @@
 //! Test-only proof for the quadratic secant-slope prerequisite of RM-2498.
 //! Neither these problems nor their proof frames enter the generation pipeline.
 
-use std::io::Write;
+use std::fmt::Write as _;
+use std::io::Write as _;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
@@ -9,6 +10,9 @@ use rand::{Rng, SeedableRng};
 use rand_pcg::Pcg64;
 use tutor_generate::student::format_polynomial;
 use tutor_schema::{MAX_SEED, MisconceptionId};
+
+#[path = "derivative_proof/implicit.rs"]
+mod implicit;
 
 const TOPIC: &str = "calculus.derivatives.definition";
 const TAXONOMY: [MisconceptionId; 3] = [
@@ -111,25 +115,25 @@ impl SecantProblem {
         )
     }
 
-    fn write_proof_frame(&self, mut output: impl Write) -> std::io::Result<()> {
+    fn proof_frame(&self) -> String {
         let Quadratic {
             quadratic,
             linear,
             constant,
         } = self.function;
-        write!(
-            output,
+        let mut output = format!(
             "{quadratic} {linear} {constant} {} {} {}",
             self.at, self.limit.value, self.limit.h_coefficient
-        )?;
+        );
         for s in &self.samples {
             write!(
                 output,
                 " {} {} {} {}",
                 s.sign, s.denominator, s.slope_numerator, s.abs_error_numerator
-            )?;
+            )
+            .unwrap();
         }
-        writeln!(output)
+        output
     }
 }
 
@@ -219,16 +223,112 @@ fn julia_independently_checks_seeded_tables_and_rejects_tampering() {
         "invalid_frame",
     );
     push(|p| p.function.quadratic = 0, "not_quadratic");
+    let frames: Vec<_> = cases.iter().map(|(p, _)| p.proof_frame()).collect();
     assert_eq!(
-        verify_in_julia(&cases),
+        verify_in_julia("quadratic_secant_verifier.jl", &frames),
         cases.iter().map(|c| c.1).collect::<Vec<_>>()
     );
 }
 
-fn verify_in_julia(cases: &[(SecantProblem, &str)]) -> Vec<String> {
+#[test]
+#[ignore = "requires a local Julia executable"]
+fn julia_checks_planted_secant_claims_against_the_exact_limit() {
+    let secant = MisconceptionId::DerivativesSecantAsTangent;
+    let undefined = MisconceptionId::DerivativesUndefinedQuotientImpliesNoLimit;
+    let mut cases = Vec::new();
+    for seed in [0, 1, 4, 19, MAX_SEED] {
+        let p = draw(seed).unwrap();
+        let [left, right] = &p.samples[..2] else {
+            unreachable!("the grid starts with two samples")
+        };
+        for sample in [left, right] {
+            cases.push((
+                format!(
+                    "{} {} exact_from_secant {} {} {}",
+                    p.proof_frame(),
+                    secant.as_str(),
+                    sample.sign,
+                    sample.denominator,
+                    sample.slope_numerator,
+                ),
+                "ok",
+            ));
+        }
+        cases.push((
+            format!(
+                "{} {} no_limit_at_zero {} {}",
+                p.proof_frame(),
+                undefined.as_str(),
+                p.limit.value,
+                p.limit.h_coefficient,
+            ),
+            "ok",
+        ));
+    }
+    cases.extend(invalid_secant_claims(&draw(1).unwrap()));
+    let (frames, expected): (Vec<_>, Vec<_>) = cases.into_iter().unzip();
+    assert_eq!(
+        verify_in_julia("quadratic_secant_verifier.jl", &frames),
+        expected
+    );
+}
+
+fn invalid_secant_claims(p: &SecantProblem) -> [(String, &'static str); 5] {
+    let secant = MisconceptionId::DerivativesSecantAsTangent;
+    let undefined = MisconceptionId::DerivativesUndefinedQuotientImpliesNoLimit;
+    let frame = p.proof_frame();
+    let sample = p.samples[1];
+    [
+        (
+            format!(
+                "{frame} {} exact_from_secant 0 1 {}",
+                secant.as_str(),
+                p.limit.value
+            ),
+            "invalid_planted_step",
+        ),
+        (
+            format!(
+                "{frame} {} exact_from_secant 1 3 {}",
+                secant.as_str(),
+                p.limit.value * 3 + p.limit.h_coefficient
+            ),
+            "invalid_planted_step",
+        ),
+        (
+            format!(
+                "{frame} {} exact_from_secant 1 1 {}",
+                secant.as_str(),
+                sample.slope_numerator + 1
+            ),
+            "wrong_planted_slope",
+        ),
+        (
+            format!(
+                "{frame} {} no_limit_at_zero {} {}",
+                undefined.as_str(),
+                p.limit.value + 1,
+                p.limit.h_coefficient
+            ),
+            "wrong_planted_quotient",
+        ),
+        (
+            format!(
+                "{frame} {} no_limit_at_zero {} {}",
+                secant.as_str(),
+                p.limit.value,
+                p.limit.h_coefficient
+            ),
+            "wrong_planted_label",
+        ),
+    ]
+}
+
+fn verify_in_julia(script: &str, frames: &[String]) -> Vec<String> {
     let jl = std::env::var_os("JULIA_EXE").unwrap_or_else(|| "julia".into());
     let script = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../math-julia/test/quadratic_secant_verifier.jl");
+        .join("../../math-julia/test")
+        .join(script);
     let mut child = Command::new(jl)
         .arg("--startup-file=no")
         .arg(script)
@@ -238,8 +338,8 @@ fn verify_in_julia(cases: &[(SecantProblem, &str)]) -> Vec<String> {
         .spawn()
         .expect("start local Julia, or set JULIA_EXE");
     let mut input = child.stdin.take().unwrap();
-    for (problem, _) in cases {
-        problem.write_proof_frame(&mut input).unwrap();
+    for frame in frames {
+        writeln!(input, "{frame}").unwrap();
     }
     drop(input);
     let output = child.wait_with_output().unwrap();
