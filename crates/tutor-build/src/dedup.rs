@@ -79,7 +79,11 @@ pub fn run(candidates: Vec<Fingerprinted>, rejected: &mut Vec<RejectedRow>) -> V
                     jaccard(&k.fingerprint.shingles, &row.fingerprint.shingles),
                 )
             })
-            .filter(|(_, similarity)| *similarity >= NEAR_DUPLICATE_THRESHOLD)
+            .filter(|(other, similarity)| {
+                *similarity >= NEAR_DUPLICATE_THRESHOLD
+                    && math_signature(&other.fingerprint.document)
+                        == math_signature(&row.fingerprint.document)
+            })
             .max_by(|a, b| a.1.total_cmp(&b.1))
         {
             rejected.push(row.checked.rejected(
@@ -110,7 +114,7 @@ pub fn document(row: &CheckedRow) -> String {
         if turn.role == tutor_schema::Role::System {
             continue;
         }
-        text.push('\n');
+        text.push_str("\n\n");
         text.push_str(&turn.content);
     }
     text
@@ -434,7 +438,7 @@ fn binds_before_group(operator: &str, precedence: u8, binding: u8) -> bool {
     // A sign on the right of a power belongs to its exponent. A sign on
     // the left still needs grouping to make it part of the base.
     match (operator, precedence, binding) {
-        ("^", _, UNARY) | ("+" | "-", UNARY, MULTIPLICATIVE) => return false,
+        ("^", _, UNARY) | ("+" | "-", UNARY, MULTIPLICATIVE | UNARY) => return false,
         _ => {}
     }
     precedence > binding || (precedence == binding && matches!(operator, "-" | "/"))
@@ -489,7 +493,7 @@ fn function_name(token: &str) -> bool {
 
 /// The fingerprint of already-normalized or raw `text`.
 pub fn fingerprint(text: &str) -> Fingerprint {
-    fingerprint_document(normalize(text))
+    fingerprint_statement(&crate::notation::canonicalize(text))
 }
 
 /// Preserve parentheses when comparing problem statements, where grouping
@@ -499,11 +503,6 @@ pub(crate) fn fingerprint_statement(text: &str) -> Fingerprint {
         document: normalize_with(text, STATEMENT_OPERATORS, true),
         shingles: shingles(&normalize_with(text, MATH_OPERATORS, true)),
     }
-}
-
-fn fingerprint_document(document: String) -> Fingerprint {
-    let shingles = shingles(&document);
-    Fingerprint { document, shingles }
 }
 
 /// Word [`SHINGLE_WORDS`]-shingle set of a normalized document. Documents

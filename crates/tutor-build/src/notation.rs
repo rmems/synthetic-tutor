@@ -1,4 +1,4 @@
-//! Conservative notation normalization for held-out statement comparisons.
+//! Conservative notation normalization shared by both overlap checks.
 
 use crate::dedup;
 
@@ -11,8 +11,8 @@ use number::{canonicalize_whole_decimals, ends_with_numeric_factor, identifier_c
 /// Canonicalize a numeric factor before a group while parentheses are still
 /// present. This equates 4(x + 1), 4*(x + 1) and equivalent adjacent
 /// factors without changing digit-suffixed identifiers such as f2(x).
-pub(super) fn statement_fingerprint(statement: &str) -> dedup::Fingerprint {
-    let statement = strip_inline_math_formatting(statement)
+pub(super) fn canonicalize(text: &str) -> String {
+    let statement = strip_inline_math_formatting(&text.to_ascii_lowercase())
         .replace(r"\,", " ")
         .replace('\u{ff3b}', "[")
         .replace('\u{ff3d}', "]");
@@ -24,7 +24,7 @@ pub(super) fn statement_fingerprint(statement: &str) -> dedup::Fingerprint {
     let numbers = canonicalize_whole_decimals(&folded);
     let grouped = normalize_group_delimiters(&group_numeric_square_roots(&numbers));
     let grouped = canonicalize_grouped_radicals(&grouped);
-    dedup::fingerprint_statement(&canonicalize_grouped_products(&grouped))
+    canonicalize_grouped_products(&grouped)
 }
 
 fn canonicalize_grouped_products(grouped: &str) -> String {

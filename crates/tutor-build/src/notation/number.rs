@@ -80,17 +80,33 @@ pub(super) fn canonicalize_whole_decimals(text: &str) -> String {
 
 fn zero_fraction_end(text: &str, point: usize) -> Option<usize> {
     let whole_prefix = text[..point].trim_end_matches(|ch: char| ch.is_ascii_digit());
-    if whole_prefix.len() == point
-        || whole_prefix.ends_with(|ch| ch == '.' || identifier_character(ch))
-    {
+    if whole_prefix.len() == point || whole_prefix.ends_with(continues_numeric_word) {
         return None;
     }
-    let fraction = &text[point + 1..];
-    let tail = fraction.trim_start_matches('0');
-    if tail.len() == fraction.len() || !ends_decimal_literal(tail) {
-        return None;
+    let fraction = Fraction::parse(&text[point + 1..])?;
+    fraction.zero_literal_end(text.len())
+}
+
+struct Fraction<'a> {
+    digits: &'a str,
+    tail: &'a str,
+}
+
+impl<'a> Fraction<'a> {
+    fn parse(text: &'a str) -> Option<Self> {
+        let tail = text.trim_start_matches(|ch: char| ch.is_ascii_digit());
+        let digits = &text[..text.len() - tail.len()];
+        (!digits.is_empty()).then_some(Self { digits, tail })
     }
-    Some(text.len() - tail.len())
+
+    fn zero_literal_end(&self, source_len: usize) -> Option<usize> {
+        let is_zero = self.digits.bytes().all(|ch| ch == b'0');
+        (is_zero && ends_decimal_literal(self.tail)).then_some(source_len - self.tail.len())
+    }
+}
+
+fn continues_numeric_word(ch: char) -> bool {
+    ch == '.' || identifier_character(ch)
 }
 
 fn ends_decimal_literal(tail: &str) -> bool {

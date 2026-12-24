@@ -18,8 +18,7 @@ use std::path::PathBuf;
 
 use crate::{BuildError, RejectedRow, Stage, dedup, input};
 
-mod notation;
-use notation::statement_fingerprint;
+use crate::dedup::fingerprint as statement_fingerprint;
 
 /// The loaded held-out set: fingerprints of every held-out record plus the
 /// files they came from (recorded as inputs in the manifest).
@@ -175,7 +174,7 @@ fn collect_strings(
         }
         serde_json::Value::String(s) => {
             text.push_str(s);
-            text.push(' ');
+            text.push_str("\n\n");
         }
         _ => {}
     }
@@ -786,6 +785,66 @@ mod tests {
     #[test]
     fn a_signed_exponent_matches_the_held_out_statement() {
         check_expression_overlap("x^(-2)", "x^-2", true);
+    }
+
+    #[test]
+    fn standard_function_names_match_regardless_of_ascii_case() {
+        check_frozen_variants("implicit", "sqrt(5)", &["SQRT 5"], true);
+        let first = statement_fingerprint("Differentiate 4(sin(x+1)).");
+        let second = statement_fingerprint("Differentiate 4(SIN(x+1)).");
+        assert_eq!(first.document, second.document);
+        check_expression_overlap("4(SIN(x+1))", "4(COS(x+1))", false);
+    }
+
+    #[test]
+    fn wrapped_emphasis_and_single_prose_words_match_the_frozen_chain_prompt() {
+        check_frozen_variants("chain", "4(4 - 3t)^3", &["**4(4 -\n3t)^3**"], true);
+        check_frozen_variants("chain", "t = 1 using only", &["t = 1 *using* only"], true);
+    }
+
+    #[test]
+    fn unary_grouping_preserves_power_and_product_scope() {
+        check_expression_overlap("-(x^-2)", "-x^-2", true);
+        check_expression_overlap("(-x)^2", "-x^2", false);
+        check_expression_overlap("x^(-(2*x))", "x^-2*x", false);
+    }
+
+    #[test]
+    fn whole_dialogue_deduplication_agrees_on_equivalent_notation() {
+        let make_row = |id: &str, form: &str| {
+            let mut checked = candidate().checked;
+            checked.row.row_id = id.to_owned();
+            checked.row.problem_id = id.to_owned();
+            checked.problem.as_mut().unwrap().statement =
+                format!("Differentiate f(x) = {form} at x = 2.");
+            let mut turns = checked
+                .row
+                .turns
+                .iter_mut()
+                .filter(|turn| turn.role != tutor_schema::Role::System);
+            turns.next().unwrap().content = "What rule do I use here?".into();
+            turns.next().unwrap().content = concat!(
+                "Apply the chain rule and evaluate the result. Start by identifying the outer ",
+                "power and the inner expression. Differentiate each part separately before ",
+                "combining the factors. Substitute the requested point after writing the symbolic derivative."
+            ).into();
+            dedup::fingerprinted(checked)
+        };
+
+        let plain = make_row("plain", "4(x + 1)^3");
+        let equivalent = make_row("equivalent", "4\u{2062}(x + 1)^3");
+        let different = make_row("different", "5(x + 1)^3");
+        assert_eq!(plain.fingerprint.document, equivalent.fingerprint.document);
+        assert!(
+            dedup::jaccard(&plain.fingerprint.shingles, &different.fingerprint.shingles)
+                >= dedup::NEAR_DUPLICATE_THRESHOLD
+        );
+        let mut rejected = Vec::new();
+        let kept = dedup::run(vec![plain, equivalent, different], &mut rejected);
+        assert_eq!(kept.len(), 2);
+        assert_eq!(kept[1].checked.row.row_id, "different");
+        assert_eq!(rejected.len(), 1);
+        assert_eq!(rejected[0].code, "exact_duplicate");
     }
 
     #[test]
