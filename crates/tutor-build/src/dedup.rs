@@ -353,13 +353,24 @@ fn close_group(tokens: &[&str], close: usize, groups: &mut Vec<(usize, u8)>, kee
     keep[open] = grouped;
     keep[close] = grouped;
 
-    // A wrapper around a single group inherits its binding. The retention
-    // check can then happen at the outermost wrapper.
-    if tokens.get(close + 1) != Some(&")") {
-        return;
+    if let Some(parent) = groups.last_mut() {
+        inherit_group_binding(tokens, (open, close), binding, grouped, parent);
     }
-    if let Some(parent) = groups.last_mut().filter(|parent| parent.0 + 1 == open) {
-        parent.1 = binding;
+}
+
+fn inherit_group_binding(
+    tokens: &[&str],
+    (open, close): (usize, usize),
+    binding: u8,
+    grouped: bool,
+    parent: &mut (usize, u8),
+) {
+    let wrapper = parent.0 + 1 == open && tokens.get(close + 1) == Some(&")");
+    // Flattening a product after a unary sign exposes its lower precedence.
+    // A surrounding power still needs to group the whole signed product.
+    let flattened_after_sign = !grouped && arithmetic_binding(tokens, open - 1) == Some(UNARY);
+    if wrapper || flattened_after_sign {
+        parent.1 = parent.1.min(binding);
     }
 }
 
@@ -380,9 +391,9 @@ fn arithmetic_binding(tokens: &[&str], index: usize) -> Option<u8> {
     }
 }
 
-fn has_implicit_coefficient(token: &str) -> bool {
+pub(crate) fn has_implicit_coefficient(token: &str) -> bool {
     let variable = token.trim_start_matches(|ch: char| ch.is_ascii_digit());
-    matches!(variable.as_bytes(), [b'a'..=b'z']) && variable.len() < token.len()
+    matches!(variable.as_bytes(), [b'a'..=b'z' | b'A'..=b'Z']) && variable.len() < token.len()
 }
 
 fn group_changes_binding(tokens: &[&str], open: usize, close: usize, binding: u8) -> bool {

@@ -152,7 +152,8 @@ impl HeldOutItem {
 /// present. This equates 4(x + 1), 4*(x + 1) and equivalent adjacent
 /// factors without changing digit-suffixed identifiers such as f2(x).
 fn statement_fingerprint(statement: &str) -> dedup::Fingerprint {
-    let grouped = normalize_group_delimiters(statement);
+    let statement = statement.replace(r"\,", " ");
+    let grouped = normalize_group_delimiters(&separate_inline_citations(&statement));
     let mut canonical = String::with_capacity(grouped.len());
     let mut start = 0;
     for (offset, _) in grouped.match_indices('(') {
@@ -170,6 +171,39 @@ fn statement_fingerprint(statement: &str) -> dedup::Fingerprint {
     }
     canonical.push_str(&grouped[start..]);
     dedup::fingerprint_statement(&canonical)
+}
+
+/// Recognize a separated numeric citation at the transition back to prose.
+/// Keep the citation digits for similarity scoring. Attached brackets and
+/// brackets adjacent to arithmetic retain their grouping semantics.
+fn separate_inline_citations(statement: &str) -> String {
+    let mut result = String::with_capacity(statement.len());
+    let mut start = 0;
+    for (open, _) in statement.match_indices('[') {
+        if let Some(end) = inline_citation_end(statement, open) {
+            result.push_str(&statement[start..open]);
+            result.push_str(&statement[open + 1..end - 1]);
+            start = end;
+        }
+    }
+    result.push_str(&statement[start..]);
+    result
+}
+
+fn inline_citation_end(statement: &str, open: usize) -> Option<usize> {
+    if !statement[..open].ends_with(char::is_whitespace) {
+        return None;
+    }
+    let (label, prose) = statement[open + 1..].split_once(']')?;
+    let numeric_label = !label.is_empty() && label.bytes().all(|ch| ch.is_ascii_digit());
+    if !numeric_label || !prose.starts_with(char::is_whitespace) {
+        return None;
+    }
+    // A single letter could be an implicitly multiplied variable.
+    let mut words = prose.split_whitespace();
+    let prose_word = |word: &str| word.len() > 1 && word.bytes().all(|ch| ch.is_ascii_alphabetic());
+    (words.next().is_some_and(prose_word) && words.next().is_some_and(prose_word))
+        .then_some(open + label.len() + 2)
 }
 
 fn normalize_group_delimiters(statement: &str) -> String {
@@ -190,6 +224,7 @@ fn starts_math_group(after_open: &str) -> bool {
 fn is_math_group(group: &str) -> bool {
     let atom = group.trim_matches(|ch: char| ch == '(' || ch == ')' || ch.is_whitespace());
     (atom.len() == 1 && atom.starts_with(|ch: char| ch.is_ascii_alphanumeric()))
+        || dedup::has_implicit_coefficient(atom)
         || (starts_math_operand(group)
             && group
                 .chars()
@@ -559,10 +594,21 @@ mod tests {
                 "4\u{ff3b}4 - 3t\u{ff3d}^3",
                 "4{4 - 3t}^3",
                 "**4* (4 - 3t)^3**",
+                r"4\,(4 - 3t)^3",
+                r"4 \, (4 - 3t)^3",
                 "4\u{ff5b}4 - 3t\u{ff5d}^3",
             ],
             true,
         );
+    }
+
+    #[test]
+    fn standalone_citations_match_the_frozen_chain_prompt() {
+        check_frozen_variants("chain", "t = 1 using", &["t = 1 [1] using"], true);
+        check_frozen_variants("chain", "t = 1 using", &["t = 1 [12] using"], true);
+        check_frozen_variants("chain", "t = 1 using", &["t = 1[2] using"], false);
+        check_frozen_variants("chain", "t = 1 using", &["t = 1 [2] + 1 using"], false);
+        check_frozen_variants("chain", "t = 1 using", &["t = 1 [2t] using"], false);
     }
 
     #[test]
@@ -654,15 +700,22 @@ mod tests {
 
     #[test]
     fn a_regrouped_sum_matches_the_held_out_statement() {
-        check_equivalent_expression("x^3 + x^2 + x", "x^3 + (x^2 + x)");
+        check_expression_overlap("x^3 + x^2 + x", "x^3 + (x^2 + x)", true);
     }
 
     #[test]
     fn a_signed_exponent_matches_the_held_out_statement() {
-        check_equivalent_expression("x^(-2)", "x^-2");
+        check_expression_overlap("x^(-2)", "x^-2", true);
     }
 
-    fn check_equivalent_expression(original: &str, variant: &str) {
+    #[test]
+    fn nested_signed_product_stays_inside_the_exponent() {
+        check_expression_overlap("x^(-(2*x))", "x^(-2*x)", true);
+        check_expression_overlap("x^(-(2*x))", "x^-2*x", false);
+        check_expression_overlap("x^(-((2*x)))", "x^-2*x", false);
+    }
+
+    fn check_expression_overlap(original: &str, variant: &str, overlaps: bool) {
         let statement = format!(
             "Differentiate f(x) = {original} at x = 2 and explain each step of your calculation."
         );
@@ -675,7 +728,8 @@ mod tests {
         row.fingerprint = dedup::fingerprint(&dedup::document(&row.checked));
         assert_eq!(
             contamination(&row, &heldout).map(|(code, _)| code),
-            Some("heldout_near_match")
+            overlaps.then_some("heldout_near_match"),
+            "{original} vs {variant}"
         );
     }
 
