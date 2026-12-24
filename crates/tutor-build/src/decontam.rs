@@ -180,7 +180,7 @@ fn statement_fingerprint(statement: &str) -> dedup::Fingerprint {
 /// Unpaired markers and asterisks between operands stay in the input.
 fn strip_inline_math_formatting(mut text: &str) -> String {
     let mut plain = String::with_capacity(text.len());
-    while let Some(start) = text.find(['*', '\u{60}']) {
+    while let Some(start) = text.find(['*', '_', '\u{60}']) {
         plain.push_str(&text[..start]);
         let marker = text.as_bytes()[start];
         let run = marker_run(&text.as_bytes()[start..], marker);
@@ -203,7 +203,7 @@ fn marker_run(bytes: &[u8], marker: u8) -> usize {
 
 fn inline_span_end(rest: &str, marker: u8, run: usize, before: &str) -> Option<usize> {
     // Asterisks open emphasis at a boundary and touch the first character.
-    if marker == b'*' && !opens_emphasis(rest, run, before) {
+    if marker != b'`' && !opens_emphasis(rest, run, before) {
         return None;
     }
     let line = rest.lines().next()?;
@@ -241,7 +241,7 @@ fn ends_with_math_operand(before: &str) -> bool {
 }
 
 fn closes_inline_span(line: &str, index: usize, marker: u8, run: usize) -> bool {
-    if marker != b'*' {
+    if marker == b'`' {
         return true;
     }
     !line[..index].ends_with(char::is_whitespace)
@@ -695,6 +695,8 @@ mod tests {
             ("Compute 4(4 - 3t)^3.", "Compute 4( **4 - 3t** )^3."),
             ("Compute 4(4 - 3t)^3.", "Compute 4(*4 - 3t*)^3."),
             ("Compute 4(4 - 3t)^3.", "Compute **4**(4 - 3t)^3."),
+            ("Compute 4(4 - 3t)^3.", "Compute _4_(4 - 3t)^3."),
+            ("Compute 4(4 - 3t)^3.", "Compute __4__(4 - 3t)^3."),
             ("Compute 4(4 - 3t)^3.", "Compute \u{60}4\u{60}(4 - 3t)^3."),
             ("Compute 4(4 - 3t)^3.", "Compute **4* (4 - 3t)^3**."),
             ("Compute 4(sin(x+1)).", "Compute 4(sin (x+1))."),
@@ -709,10 +711,16 @@ mod tests {
     }
 
     #[test]
+    fn underscore_emphasis_matches_the_frozen_chain_prompt() {
+        check_frozen_variants("chain", "4(4 - 3t)^3", &["_4_(4 - 3t)^3"], true);
+    }
+
+    #[test]
     fn preserves_multiplication_and_identifier_boundaries() {
         for (explicit, different) in [
             ("Compute 4 *x + y* (z).", "Compute 4x + y (z)."),
             ("Compute f2(x) at 1.", "Compute 2(x) at 1."),
+            ("Compute f_2(x) at 1.", "Compute f_3(x) at 1."),
             ("Compute 4*(12).", "Compute 4*(13)."),
             ("Compute 4(sin(x+1)).", "Compute 4(sin(x)+1)."),
         ] {
