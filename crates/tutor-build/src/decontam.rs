@@ -154,9 +154,12 @@ impl HeldOutItem {
 fn statement_fingerprint(statement: &str) -> dedup::Fingerprint {
     let statement = strip_inline_math_formatting(statement)
         .replace(r"\,", " ")
+        .replace('\u{2062}', "*")
         .replace('\u{ff3b}', "[")
         .replace('\u{ff3d}', "]");
-    let grouped = normalize_group_delimiters(&separate_inline_citations(&statement));
+    let without_citation_brackets = separate_inline_citations(&statement);
+    let grouped =
+        normalize_group_delimiters(&group_numeric_square_roots(&without_citation_brackets));
     let mut canonical = String::with_capacity(grouped.len());
     let mut start = 0;
     for (offset, _) in grouped.match_indices('(') {
@@ -165,7 +168,7 @@ fn statement_fingerprint(statement: &str) -> dedup::Fingerprint {
         let before_star = left.strip_suffix('*').unwrap_or(left).trim_end();
         let factor_before = before_star.ends_with(')') || ends_with_numeric_factor(before_star);
         if factor_before && starts_math_group(&grouped[offset + 1..]) {
-            canonical.push_str(before_star);
+            canonical.push_str(without_zero_fraction(before_star));
             canonical.push('*');
         } else {
             canonical.push_str(segment);
@@ -176,17 +179,83 @@ fn statement_fingerprint(statement: &str) -> dedup::Fingerprint {
     dedup::fingerprint_statement(&canonical)
 }
 
+/// Recognize bare square roots only for an unsigned number followed by
+/// a delimiter or the end of the statement. Leave compound operands alone.
+fn group_numeric_square_roots(text: &str) -> String {
+    let mut grouped = String::with_capacity(text.len());
+    let mut start = 0;
+    for (name, _) in text.match_indices("sqrt") {
+        let after_name = name + "sqrt".len();
+        if text[..name].ends_with(identifier_character) {
+            continue;
+        }
+        if let Some((integer, end)) = bare_sqrt_argument(&text[after_name..]) {
+            grouped.push_str(&text[start..after_name]);
+            grouped.push('(');
+            grouped.push_str(integer);
+            grouped.push(')');
+            start = after_name + end;
+        }
+    }
+    grouped.push_str(&text[start..]);
+    grouped
+}
+
+fn bare_sqrt_argument(after_name: &str) -> Option<(&str, usize)> {
+    let remaining = after_name.trim_start();
+    if remaining.len() == after_name.len() {
+        return None;
+    }
+    let tail = after_unsigned_number(remaining);
+    let number = &remaining[..remaining.len() - tail.len()];
+    (!number.is_empty() && ends_bare_sqrt_argument(tail.trim_start()))
+        .then_some((number, after_name.len() - tail.len()))
+}
+
+fn after_unsigned_number(text: &str) -> &str {
+    let after_whole = text.trim_start_matches(|ch: char| ch.is_ascii_digit());
+    if after_whole.len() == text.len() {
+        return text;
+    }
+    after_whole
+        .strip_prefix('.')
+        .filter(|fraction| fraction.starts_with(|ch: char| ch.is_ascii_digit()))
+        .map_or(after_whole, |fraction| {
+            fraction.trim_start_matches(|ch: char| ch.is_ascii_digit())
+        })
+}
+
+fn ends_bare_sqrt_argument(tail: &str) -> bool {
+    match tail.chars().next() {
+        Some('.') => !tail[1..]
+            .trim_start()
+            .starts_with(|ch: char| ch.is_ascii_digit()),
+        Some(',') => !tail[1..].starts_with(|ch: char| ch.is_ascii_digit()),
+        Some(ch) => ")]};!?".contains(ch),
+        None => true,
+    }
+}
+
+fn identifier_character(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_'
+}
+
 /// Unwrap paired inline Markdown spans before checking mathematical adjacency.
 /// Unpaired markers and asterisks between operands stay in the input.
-fn strip_inline_math_formatting(mut text: &str) -> String {
+fn strip_inline_math_formatting(text: &str) -> String {
     let mut plain = String::with_capacity(text.len());
+    append_inline_math(text, &mut plain, 8);
+    plain
+}
+
+fn append_inline_math(mut text: &str, plain: &mut String, nesting_left: u8) {
     while let Some(start) = text.find(['*', '_', '\u{60}']) {
         plain.push_str(&text[..start]);
         let marker = text.as_bytes()[start];
         let run = marker_run(&text.as_bytes()[start..], marker);
         let rest = &text[start + run..];
-        if let Some(end) = inline_span_end(rest, marker, run, &plain) {
-            plain.push_str(&rest[..end]);
+        if let Some(end) = inline_span_end(rest, marker, run, plain) {
+            append_inline_span(&rest[..end], plain, marker, nesting_left);
             text = &rest[end + run..];
         } else {
             plain.push_str(&text[start..start + run]);
@@ -194,7 +263,14 @@ fn strip_inline_math_formatting(mut text: &str) -> String {
         }
     }
     plain.push_str(text);
-    plain
+}
+
+fn append_inline_span(span: &str, plain: &mut String, marker: u8, nesting_left: u8) {
+    if marker == b'`' || nesting_left == 0 {
+        plain.push_str(span);
+    } else {
+        append_inline_math(span, plain, nesting_left - 1);
+    }
 }
 
 fn marker_run(bytes: &[u8], marker: u8) -> usize {
@@ -209,7 +285,7 @@ fn inline_span_end(rest: &str, marker: u8, run: usize, before: &str) -> Option<u
     let line = rest.lines().next()?;
     let follows_operand = run == 1 && marker != b'`' && ends_with_math_operand(before);
     closing_marker_offsets(line, marker, run)
-        .find(|&index| !follows_operand || is_prose_span(&line[..index]))
+        .find(|&index| !follows_operand || is_prose_span(&line[..index], &line[index + run..]))
 }
 
 fn closing_marker_offsets(line: &str, marker: u8, run: usize) -> impl Iterator<Item = usize> + '_ {
@@ -231,12 +307,24 @@ fn opens_emphasis(rest: &str, run: usize, before: &str) -> bool {
     run <= 2 && at_boundary && touches_content
 }
 
-fn is_prose_span(span: &str) -> bool {
+fn is_prose_span(span: &str, after_span: &str) -> bool {
+    if matches!(span, "is" | "are" | "was" | "were") {
+        let word = after_span.trim_start_matches(char::is_whitespace);
+        return word.len() < after_span.len() && starts_prose_word(word);
+    }
     span.split_ascii_whitespace()
         .filter(|word| word.len() > 1 && word.bytes().all(|ch| ch.is_ascii_alphabetic()))
         .filter(|word| !dedup::is_standard_function(word))
         .nth(1)
         .is_some()
+}
+
+fn starts_prose_word(text: &str) -> bool {
+    let word = text.split_ascii_whitespace().next().unwrap_or("");
+    let word = word.trim_end_matches(|ch| ".,;:!?)".contains(ch));
+    word.len() > 1
+        && word.bytes().all(|ch| ch.is_ascii_alphabetic())
+        && !dedup::is_standard_function(word)
 }
 
 fn ends_with_math_operand(before: &str) -> bool {
@@ -336,12 +424,28 @@ fn matching_group_end(after_open: &str) -> Option<usize> {
 }
 
 fn ends_with_numeric_factor(before_group: &str) -> bool {
-    let before_group = before_group.trim_end();
-    let prefix = before_group.trim_end_matches(|ch: char| ch.is_ascii_digit());
-    if prefix.len() == before_group.len() {
-        return false;
+    numeric_factor(before_group.trim_end()).is_some()
+}
+
+fn numeric_factor(text: &str) -> Option<&str> {
+    let prefix = text.trim_end_matches(|ch: char| ch.is_ascii_digit() || ch == '.');
+    let number = &text[prefix.len()..];
+    if prefix.ends_with(identifier_character) || number.is_empty() {
+        return None;
     }
-    !prefix.ends_with(|ch: char| ch.is_alphanumeric() || ch == '_')
+    (number.bytes().all(|ch| ch.is_ascii_digit()) || dedup::decimal_parts(number).is_some())
+        .then_some(number)
+}
+
+fn without_zero_fraction(text: &str) -> &str {
+    let Some((_, fraction)) = numeric_factor(text).and_then(dedup::decimal_parts) else {
+        return text;
+    };
+    if fraction.bytes().all(|ch| ch == b'0') {
+        &text[..text.len() - fraction.len() - 1]
+    } else {
+        text
+    }
 }
 
 /// Join every string leaf into `text` and collect `problem_id` values.
@@ -698,6 +802,75 @@ mod tests {
                 "{plain} vs {formatted}"
             );
         }
+    }
+
+    #[test]
+    fn whole_decimal_coefficients_match_the_frozen_chain_prompt() {
+        check_frozen_variants(
+            "chain",
+            "4(4 - 3t)^3",
+            &["4.0(4 - 3t)^3", "4.000*(4 - 3t)^3"],
+            true,
+        );
+        check_frozen_variants(
+            "chain",
+            "4(4 - 3t)^3",
+            &["4.5(4 - 3t)^3", "4.01(4 - 3t)^3"],
+            false,
+        );
+        check_expression_overlap("4.5(x+1)", "5.5(x+1)", false);
+        check_expression_overlap("(3.5x)^2", "3.5x^2", false);
+    }
+
+    #[test]
+    fn nested_emphasis_matches_but_code_span_contents_stay_literal() {
+        check_frozen_variants(
+            "chain",
+            "using only 4(4 - 3t)^3.",
+            &["using __only *4(4 - 3t)^3*.__"],
+            true,
+        );
+        assert_eq!(
+            strip_inline_math_formatting("__Use \u{60}*x*\u{60}.__"),
+            "Use *x*."
+        );
+    }
+
+    #[test]
+    fn explicit_invisible_multiplication_matches_the_frozen_chain_prompt() {
+        check_frozen_variants("chain", "4(4 - 3t)^3", &["4\u{2062}(4 - 3t)^3"], true);
+    }
+
+    #[test]
+    fn a_single_numeric_square_root_matches_the_frozen_implicit_prompt() {
+        check_frozen_variants("implicit", "sqrt(5)", &["sqrt 5", "sqrt  5"], true);
+        check_frozen_variants("implicit", "sqrt(5)", &["sqrt 6", "sqrt(5 + 1)"], false);
+        check_expression_overlap("sqrt(5 + 1)", "sqrt 5 + 1", false);
+        check_expression_overlap("sqrt(5^2)", "sqrt 5^2", false);
+        assert_eq!(
+            group_numeric_square_roots("Use sqrt 2.25."),
+            "Use sqrt(2.25)."
+        );
+        assert_eq!(
+            group_numeric_square_roots("Use varsqrt 5,4."),
+            "Use varsqrt 5,4."
+        );
+        assert_eq!(
+            group_numeric_square_roots("Use sqrt 5 . 6."),
+            "Use sqrt 5 . 6."
+        );
+    }
+
+    #[test]
+    fn single_prose_word_emphasis_after_a_number_matches() {
+        check_frozen_variants(
+            "definition-limit",
+            "h = 0 is excluded",
+            &["h = 0 *is* excluded"],
+            true,
+        );
+        assert_eq!(strip_inline_math_formatting("2 *x* 4"), "2 *x* 4");
+        assert_eq!(strip_inline_math_formatting("2 *is* 4"), "2 *is* 4");
     }
 
     #[test]

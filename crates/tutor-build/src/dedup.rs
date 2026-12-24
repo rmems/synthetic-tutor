@@ -129,16 +129,20 @@ const MATH_OPERATORS: &[char] = &['+', '-', '*', '/', '^', '=', '<', '>', '\''];
 /// Brackets, spacing and prose punctuation are rendering; operators and
 /// signs change the math.
 pub fn normalize(text: &str) -> String {
-    normalize_with(&strip_emphasis(text), MATH_OPERATORS)
+    normalize_with(&strip_emphasis(text), MATH_OPERATORS, false)
 }
 
 const STATEMENT_OPERATORS: &[char] = &['+', '-', '*', '/', '^', '=', '<', '>', '\'', '(', ')'];
 
-fn normalize_with(text: &str, operators: &[char]) -> String {
+fn normalize_with(text: &str, operators: &[char], keep_decimals: bool) -> String {
     let mut out = String::with_capacity(text.len());
     let mut pending_space = false;
-    for ch in text.chars().map(fold_glyph) {
-        let Some(operator) = token_kind(ch, operators) else {
+    for (index, raw) in text.char_indices() {
+        let ch = fold_glyph(raw);
+        let kind = token_kind(ch, operators).or_else(|| {
+            (keep_decimals && is_decimal_point(text.as_bytes(), index)).then_some(false)
+        });
+        let Some(operator) = kind else {
             pending_space = true;
             continue;
         };
@@ -149,6 +153,14 @@ fn normalize_with(text: &str, operators: &[char]) -> String {
         pending_space = operator;
     }
     out
+}
+
+fn is_decimal_point(bytes: &[u8], index: usize) -> bool {
+    bytes[index] == b'.'
+        && bytes
+            .get(index.wrapping_sub(1))
+            .is_some_and(u8::is_ascii_digit)
+        && bytes.get(index + 1).is_some_and(u8::is_ascii_digit)
 }
 
 /// `text` with Markdown emphasis markers (`*`/`**` runs that open or close
@@ -214,7 +226,7 @@ pub(crate) fn fold_glyph(ch: char) -> char {
         '\u{2212}' | '\u{2010}' | '\u{2011}' | '\u{2012}' | '\u{2013}' | '\u{2014}'
         | '\u{FE63}' | '\u{FF0D}' => '-',
         '\u{FF0B}' => '+',
-        '\u{00D7}' | '\u{22C5}' | '\u{00B7}' | '\u{2219}' | '\u{2217}' => '*',
+        '\u{00D7}' | '\u{22C5}' | '\u{00B7}' | '\u{2219}' | '\u{2217}' | '\u{2062}' => '*',
         '\u{00F7}' | '\u{2215}' | '\u{2044}' => '/',
         '\u{2032}' | '\u{2019}' | '\u{02B9}' => '\'',
         '\u{FF1D}' => '=',
@@ -398,8 +410,11 @@ fn arithmetic_binding(tokens: &[&str], index: usize) -> Option<u8> {
 }
 
 pub(crate) fn has_implicit_coefficient(token: &str) -> bool {
-    let variable = token.trim_start_matches(|ch: char| ch.is_ascii_digit());
-    matches!(variable.as_bytes(), [b'a'..=b'z' | b'A'..=b'Z']) && variable.len() < token.len()
+    let Some((end, variable)) = token.char_indices().next_back() else {
+        return false;
+    };
+    let coefficient = &token[..end];
+    variable.is_ascii_alphabetic() && is_unsigned_number(coefficient)
 }
 
 fn group_changes_binding(tokens: &[&str], open: usize, close: usize, binding: u8) -> bool {
@@ -438,10 +453,20 @@ fn has_standard_function_arguments(tokens: &[&str], open: usize, close: usize) -
 }
 
 pub(crate) fn is_scalar_atom(word: &str) -> bool {
-    !word.is_empty()
-        && (word.bytes().all(|ch| ch.is_ascii_digit())
-            || has_implicit_coefficient(word)
-            || matches!(word.as_bytes(), [b'a'..=b'z' | b'A'..=b'Z']))
+    is_unsigned_number(word)
+        || has_implicit_coefficient(word)
+        || matches!(word.as_bytes(), [b'a'..=b'z' | b'A'..=b'Z'])
+}
+
+fn is_unsigned_number(word: &str) -> bool {
+    (!word.is_empty() && word.bytes().all(|ch| ch.is_ascii_digit()))
+        || decimal_parts(word).is_some()
+}
+
+pub(crate) fn decimal_parts(word: &str) -> Option<(&str, &str)> {
+    let (whole, fraction) = word.split_once('.')?;
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|ch| ch.is_ascii_digit());
+    (digits(whole) && digits(fraction)).then_some((whole, fraction))
 }
 
 pub(crate) fn is_math_word(word: &str) -> bool {
@@ -471,8 +496,8 @@ pub fn fingerprint(text: &str) -> Fingerprint {
 /// can change the posed expression even if every other token is identical.
 pub(crate) fn fingerprint_statement(text: &str) -> Fingerprint {
     Fingerprint {
-        document: normalize_with(text, STATEMENT_OPERATORS),
-        shingles: shingles(&normalize_with(text, MATH_OPERATORS)),
+        document: normalize_with(text, STATEMENT_OPERATORS, true),
+        shingles: shingles(&normalize_with(text, MATH_OPERATORS, true)),
     }
 }
 
