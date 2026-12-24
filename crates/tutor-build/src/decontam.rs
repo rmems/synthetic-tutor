@@ -152,7 +152,14 @@ impl HeldOutItem {
 /// present. This equates 4(x + 1), 4*(x + 1) and equivalent adjacent
 /// factors without changing digit-suffixed identifiers such as f2(x).
 fn statement_fingerprint(statement: &str) -> dedup::Fingerprint {
-    let grouped = statement.replace('[', "(").replace(']', ")");
+    let grouped: String = statement
+        .chars()
+        .map(|ch| match ch {
+            '[' | '\u{ff08}' | '\u{ff3b}' => '(',
+            ']' | '\u{ff09}' | '\u{ff3d}' => ')',
+            _ => ch,
+        })
+        .collect();
     let mut canonical = String::with_capacity(grouped.len());
     let mut start = 0;
     for (offset, _) in grouped.match_indices('(') {
@@ -527,6 +534,9 @@ mod tests {
                 "4(4 \u{2013} 3t)^3",
                 "4(4 \u{ff0d} 3t)^3",
                 "4\u{00d7}(4 \u{2212} 3t)^3",
+                "4\u{ff08}4 - 3t\u{ff09}^3",
+                "4\u{ff08}4 \u{2013} 3t\u{ff09}^3",
+                "4\u{ff3b}4 - 3t\u{ff3d}^3",
             ],
             true,
         );
