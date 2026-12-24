@@ -202,10 +202,22 @@ fn starts_math_group(after_open: &str) -> bool {
     let group = after_open[..end].trim();
     let atom = group.trim_matches(|ch: char| ch == '(' || ch == ')' || ch.is_whitespace());
     (atom.len() == 1 && atom.starts_with(|ch: char| ch.is_ascii_alphanumeric()))
-        || group
-            .chars()
-            .map(dedup::fold_glyph)
-            .any(|ch| "+-*/^=".contains(ch))
+        || (starts_math_operand(group)
+            && group
+                .chars()
+                .map(dedup::fold_glyph)
+                .any(|ch| "+-*/^=".contains(ch)))
+}
+
+fn starts_math_operand(group: &str) -> bool {
+    let operand = group.trim_start_matches(|ch: char| {
+        ch.is_whitespace() || matches!(dedup::fold_glyph(ch), '(' | '+' | '-')
+    });
+    if operand.starts_with(|ch: char| ch.is_ascii_digit()) {
+        return true;
+    }
+    let end = operand.trim_start_matches(|ch: char| ch.is_ascii_alphanumeric());
+    operand.len() - end.len() == 1 || (!end.is_empty() && end.starts_with('('))
 }
 
 fn ends_with_numeric_factor(before_group: &str) -> bool {
@@ -544,6 +556,16 @@ mod tests {
                 "4{4 - 3t}^3",
                 "4\u{ff5b}4 - 3t\u{ff5d}^3",
             ],
+            true,
+        );
+    }
+
+    #[test]
+    fn parenthetical_prose_with_math_matches_the_frozen_chain_prompt() {
+        check_frozen_variants(
+            "chain",
+            "t = 1 using only 4(4 - 3t)^3",
+            &["t = 1 (using only 4(4 - 3t)^3)"],
             true,
         );
     }
