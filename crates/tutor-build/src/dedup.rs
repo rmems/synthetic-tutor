@@ -401,8 +401,9 @@ fn group_changes_binding(tokens: &[&str], open: usize, close: usize, binding: u8
 fn binds_before_group(operator: &str, precedence: u8, binding: u8) -> bool {
     // A sign on the right of a power belongs to its exponent. A sign on
     // the left still needs grouping to make it part of the base.
-    if (operator, binding) == ("^", UNARY) {
-        return false;
+    match (operator, precedence, binding) {
+        ("^", _, UNARY) | ("+" | "-", UNARY, MULTIPLICATIVE) => return false,
+        _ => {}
     }
     precedence > binding || (precedence == binding && matches!(operator, "-" | "/"))
 }

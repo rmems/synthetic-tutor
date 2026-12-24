@@ -157,10 +157,11 @@ fn statement_fingerprint(statement: &str) -> dedup::Fingerprint {
     let mut start = 0;
     for (offset, _) in grouped.match_indices('(') {
         let segment = &grouped[start..offset];
-        let factor_before =
-            segment.trim_end().ends_with(')') || ends_with_numeric_factor(&grouped[..offset]);
+        let left = segment.trim_end();
+        let before_star = left.strip_suffix('*').unwrap_or(left).trim_end();
+        let factor_before = before_star.ends_with(')') || ends_with_numeric_factor(before_star);
         if factor_before && starts_math_group(&grouped[offset + 1..]) {
-            canonical.push_str(segment.trim_end());
+            canonical.push_str(before_star);
             canonical.push('*');
         } else {
             canonical.push_str(segment);
@@ -557,6 +558,7 @@ mod tests {
                 "4\u{ff08}4 \u{2013} 3t\u{ff09}^3",
                 "4\u{ff3b}4 - 3t\u{ff3d}^3",
                 "4{4 - 3t}^3",
+                "**4* (4 - 3t)^3**",
                 "4\u{ff5b}4 - 3t\u{ff5d}^3",
             ],
             true,
@@ -571,6 +573,12 @@ mod tests {
             &["t = 1 (using only 4(4 - 3t)^3)"],
             true,
         );
+    }
+
+    #[test]
+    fn unary_sign_grouping_matches_the_frozen_limit_prompt() {
+        check_frozen_variants("definition-limit", "-2x^2", &["-(2x^2)"], true);
+        check_frozen_variants("definition-limit", "-2x^2", &["-(2x)^2"], false);
     }
 
     #[test]
