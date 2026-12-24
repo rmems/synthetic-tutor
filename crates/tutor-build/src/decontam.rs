@@ -183,7 +183,7 @@ fn strip_inline_math_formatting(mut text: &str) -> String {
     while let Some(start) = text.find(['*', '\u{60}']) {
         plain.push_str(&text[..start]);
         let marker = text.as_bytes()[start];
-        let run = marker_run(&text[start..], marker);
+        let run = marker_run(&text.as_bytes()[start..], marker);
         let rest = &text[start + run..];
         if let Some(end) = inline_span_end(rest, marker, run, &plain) {
             plain.push_str(&rest[..end]);
@@ -197,8 +197,8 @@ fn strip_inline_math_formatting(mut text: &str) -> String {
     plain
 }
 
-fn marker_run(text: &str, marker: u8) -> usize {
-    text.bytes().take_while(|&ch| ch == marker).count()
+fn marker_run(bytes: &[u8], marker: u8) -> usize {
+    bytes.iter().take_while(|&&ch| ch == marker).count()
 }
 
 fn inline_span_end(rest: &str, marker: u8, run: usize, before: &str) -> Option<usize> {
@@ -211,7 +211,7 @@ fn inline_span_end(rest: &str, marker: u8, run: usize, before: &str) -> Option<u
         .filter(|&(index, _)| index > 0 && line.as_bytes()[index - 1] != marker)
         .map(|(index, _)| index)
         .find(|&index| {
-            marker_run(&line[index..], marker) == run
+            marker_run(&line.as_bytes()[index..], marker) == run
                 && closes_inline_span(line, index, marker, run)
         })
 }
