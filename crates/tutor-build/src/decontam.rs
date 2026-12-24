@@ -152,7 +152,10 @@ impl HeldOutItem {
 /// present. This equates 4(x + 1), 4*(x + 1) and equivalent adjacent
 /// factors without changing digit-suffixed identifiers such as f2(x).
 fn statement_fingerprint(statement: &str) -> dedup::Fingerprint {
-    let statement = statement.replace(r"\,", " ");
+    let statement = statement
+        .replace(r"\,", " ")
+        .replace('\u{ff3b}', "[")
+        .replace('\u{ff3d}', "]");
     let grouped = normalize_group_delimiters(&separate_inline_citations(&statement));
     let mut canonical = String::with_capacity(grouped.len());
     let mut start = 0;
@@ -210,8 +213,8 @@ fn normalize_group_delimiters(statement: &str) -> String {
     statement
         .chars()
         .map(|ch| match ch {
-            '[' | '{' | '\u{ff08}' | '\u{ff3b}' | '\u{ff5b}' => '(',
-            ']' | '}' | '\u{ff09}' | '\u{ff3d}' | '\u{ff5d}' => ')',
+            '[' | '{' | '\u{ff08}' | '\u{ff5b}' => '(',
+            ']' | '}' | '\u{ff09}' | '\u{ff5d}' => ')',
             _ => ch,
         })
         .collect()
@@ -604,11 +607,27 @@ mod tests {
 
     #[test]
     fn standalone_citations_match_the_frozen_chain_prompt() {
-        check_frozen_variants("chain", "t = 1 using", &["t = 1 [1] using"], true);
-        check_frozen_variants("chain", "t = 1 using", &["t = 1 [12] using"], true);
-        check_frozen_variants("chain", "t = 1 using", &["t = 1[2] using"], false);
-        check_frozen_variants("chain", "t = 1 using", &["t = 1 [2] + 1 using"], false);
-        check_frozen_variants("chain", "t = 1 using", &["t = 1 [2t] using"], false);
+        check_frozen_variants(
+            "chain",
+            "t = 1 using",
+            &[
+                "t = 1 [1] using",
+                "t = 1 [12] using",
+                "t = 1 \u{ff3b}1\u{ff3d} using",
+            ],
+            true,
+        );
+        check_frozen_variants(
+            "chain",
+            "t = 1 using",
+            &[
+                "t = 1[2] using",
+                "t = 1 [2] + 1 using",
+                "t = 1 [2t] using",
+                "t = 1\u{ff3b}2\u{ff3d} using",
+            ],
+            false,
+        );
     }
 
     #[test]
