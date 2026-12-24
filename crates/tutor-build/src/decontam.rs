@@ -172,28 +172,12 @@ fn statement_fingerprint(statement: &str) -> dedup::Fingerprint {
 }
 
 fn normalize_group_delimiters(statement: &str) -> String {
-    let mut previous = '\0';
-    let mut exponent_braces = 0;
     statement
         .chars()
-        .map(|ch| {
-            let delimiter = match ch {
-                '[' | '\u{ff08}' | '\u{ff3b}' => '(',
-                ']' | '\u{ff09}' | '\u{ff3d}' => ')',
-                '{' if previous == '^' || exponent_braces > 0 => {
-                    exponent_braces += 1;
-                    '('
-                }
-                '}' if exponent_braces > 0 => {
-                    exponent_braces -= 1;
-                    ')'
-                }
-                _ => ch,
-            };
-            if !ch.is_whitespace() {
-                previous = ch;
-            }
-            delimiter
+        .map(|ch| match ch {
+            '[' | '{' | '\u{ff08}' | '\u{ff3b}' | '\u{ff5b}' => '(',
+            ']' | '}' | '\u{ff09}' | '\u{ff3d}' | '\u{ff5d}' => ')',
+            _ => ch,
         })
         .collect()
 }
@@ -557,6 +541,8 @@ mod tests {
                 "4\u{ff08}4 - 3t\u{ff09}^3",
                 "4\u{ff08}4 \u{2013} 3t\u{ff09}^3",
                 "4\u{ff3b}4 - 3t\u{ff3d}^3",
+                "4{4 - 3t}^3",
+                "4\u{ff5b}4 - 3t\u{ff5d}^3",
             ],
             true,
         );
