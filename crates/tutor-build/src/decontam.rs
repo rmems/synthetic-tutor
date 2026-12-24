@@ -18,7 +18,7 @@ use std::path::PathBuf;
 
 use crate::{BuildError, RejectedRow, Stage, dedup, input};
 
-use crate::dedup::fingerprint as statement_fingerprint;
+use crate::notation::{MAX_STATEMENT_BYTES, Statement};
 
 /// The loaded held-out set: fingerprints of every held-out record plus the
 /// files they came from (recorded as inputs in the manifest).
@@ -107,7 +107,8 @@ fn parse_record(file: &std::path::Path, chunk: &Chunk<'_>) -> Result<HeldOutItem
     let location = &chunk.location;
     let value: serde_json::Value = serde_json::from_str(chunk.text)
         .map_err(|e| BuildError::heldout(file, format!("{location}not JSON: {e}")))?;
-    let item = HeldOutItem::new(file, &value);
+    let item = HeldOutItem::new(file, &value)
+        .ok_or_else(|| BuildError::heldout(file, format!("{location}{STATEMENT_TOO_LONG}")))?;
     let words = item
         .fingerprint
         .document
@@ -133,20 +134,24 @@ fn metadata_only_record(item: &HeldOutItem, has_statement_text: bool, words: usi
     item.problem_ids.is_empty() && !has_statement_text && words < dedup::SHINGLE_WORDS
 }
 
+const STATEMENT_TOO_LONG: &str =
+    "statement exceeds the notation comparison limit and requires separate review";
+
 impl HeldOutItem {
-    fn new(file: &std::path::Path, value: &serde_json::Value) -> Self {
+    fn new(file: &std::path::Path, value: &serde_json::Value) -> Option<Self> {
+        let statement = match value.get("statement").and_then(serde_json::Value::as_str) {
+            Some(text) => Some(Statement::checked(text)?.fingerprint()),
+            None => None,
+        };
         let mut text = String::new();
         let mut problem_ids = BTreeSet::new();
         collect_strings(value, &mut text, &mut problem_ids);
-        Self {
+        Some(Self {
             origin: file.display().to_string(),
             problem_ids,
             fingerprint: dedup::fingerprint(&text),
-            statement: value
-                .get("statement")
-                .and_then(serde_json::Value::as_str)
-                .map(statement_fingerprint),
-        }
+            statement,
+        })
     }
 }
 
@@ -227,11 +232,18 @@ fn contamination(row: &dedup::Fingerprinted, heldout: &HeldOut) -> Option<(&'sta
             format!("problem_id {problem_id:?} is held out by {}", item.origin),
         ));
     }
-    let statement = row
-        .checked
-        .problem
-        .as_ref()
-        .map(|problem| statement_fingerprint(&problem.statement));
+    let statement = match &row.checked.problem {
+        Some(problem) => Some(match Statement::checked(&problem.statement) {
+            Some(statement) => statement.fingerprint(),
+            None => {
+                return Some((
+                    "statement_notation_unverified",
+                    format!("{STATEMENT_TOO_LONG} ({MAX_STATEMENT_BYTES} bytes)"),
+                ));
+            }
+        }),
+        None => None,
+    };
     if let Some(item) = heldout.items.iter().find(|item| {
         item.fingerprint.document == row.fingerprint.document
             && !poses_different_math(item, statement.as_ref())
@@ -293,6 +305,10 @@ mod tests {
     use crate::checks::CheckedRow;
     use tutor_schema::{DialogueRow, Problem};
 
+    fn statement_fingerprint(text: &str) -> dedup::Fingerprint {
+        Statement::checked(text).unwrap().fingerprint()
+    }
+
     const GOLD_CONFIRM: &str = include_str!("../../../datasets/gold/gold-confirmation.json");
     const PROBLEM: &str = include_str!("../../tutor-schema/tests/fixtures/problem.json");
 
@@ -316,10 +332,7 @@ mod tests {
 
     fn heldout_with(value: serde_json::Value) -> HeldOut {
         HeldOut {
-            items: vec![HeldOutItem::new(
-                std::path::Path::new("heldout.json"),
-                &value,
-            )],
+            items: vec![HeldOutItem::new(std::path::Path::new("heldout.json"), &value).unwrap()],
             files: vec![],
         }
     }
@@ -810,8 +823,55 @@ mod tests {
     }
 
     #[test]
-    fn whole_dialogue_deduplication_agrees_on_equivalent_notation() {
-        let make_row = |id: &str, form: &str| {
+    fn coefficients_match_but_power_bases_and_division_stay_distinct() {
+        check_frozen_variants("definition-secant", "3x^2", &["3 * x^2"], true);
+        check_frozen_variants("definition-secant", "3x^2", &["(3x)^2"], false);
+        for (explicit, ambiguous) in [("1/-3 * x", "1/-3x"), ("y^-3 * x", "y^-3x")] {
+            assert_ne!(
+                statement_fingerprint(explicit).document,
+                statement_fingerprint(ambiguous).document,
+            );
+        }
+    }
+
+    #[test]
+    fn a_named_functions_argument_boundary_changes_the_problem() {
+        check_expression_overlap("g(x+1)", "g(x)+1", false);
+        assert_eq!(
+            statement_fingerprint("g(x+1)").document,
+            statement_fingerprint("g (x + 1)").document
+        );
+    }
+
+    #[test]
+    fn dialogue_turns_and_held_out_fields_do_not_join_as_factors() {
+        let heldout = heldout_with(serde_json::json!({
+            "a": "Set x = 2",
+            "b": "(3 + 4) is the next expression"
+        }));
+        assert_eq!(
+            heldout.items[0].fingerprint.document,
+            "set x = 2 3 + 4 is the next expression"
+        );
+        let mut row = candidate().checked;
+        row.row.turns[0].content = "Set x = 2".into();
+        row.row.turns[0].role = tutor_schema::Role::Student;
+        row.row.turns[1].content = "(3 + 4) is the next expression".into();
+        let without_period = dedup::fingerprint(&dedup::document(&row));
+        row.row.turns[0].content.push('.');
+        assert_eq!(
+            without_period.document,
+            dedup::fingerprinted(row).fingerprint.document
+        );
+        assert_eq!(
+            statement_fingerprint("Find 2\n(3 + 4).").document,
+            statement_fingerprint("Find 2(3 + 4).").document,
+        );
+    }
+
+    #[test]
+    fn dialogue_dedup_ignores_prose_contractions_but_checks_verified_math() {
+        let make_row = |id: &str, form: &str, opening: &str| {
             let mut checked = candidate().checked;
             checked.row.row_id = id.to_owned();
             checked.row.problem_id = id.to_owned();
@@ -823,28 +883,61 @@ mod tests {
                 .iter_mut()
                 .filter(|turn| turn.role != tutor_schema::Role::System);
             turns.next().unwrap().content = "What rule do I use here?".into();
-            turns.next().unwrap().content = concat!(
-                "Apply the chain rule and evaluate the result. Start by identifying the outer ",
-                "power and the inner expression. Differentiate each part separately before ",
-                "combining the factors. Substitute the requested point after writing the symbolic derivative."
-            ).into();
+            turns.next().unwrap().content = format!(
+                "{opening} Start by identifying the outer power and the inner expression. \
+                 Differentiate each part separately before combining the factors. \
+                 Substitute the requested point after writing the symbolic derivative. \
+                 Read the original expression one more time to check the placement of the \
+                 exponent and the sign of the coefficient. Compare your result with the slope \
+                 you would estimate from a pair of nearby points."
+            );
             dedup::fingerprinted(checked)
         };
 
-        let plain = make_row("plain", "4(x + 1)^3");
-        let equivalent = make_row("equivalent", "4\u{2062}(x + 1)^3");
-        let different = make_row("different", "5(x + 1)^3");
-        assert_eq!(plain.fingerprint.document, equivalent.fingerprint.document);
-        assert!(
-            dedup::jaccard(&plain.fingerprint.shingles, &different.fingerprint.shingles)
-                >= dedup::NEAR_DUPLICATE_THRESHOLD
+        let plain = make_row("plain", "4(x + 1)^3", "Do not skip the chain rule.");
+        let invisible = make_row(
+            "invisible",
+            "4\u{2062}(x + 1)^3",
+            "Do not skip the chain rule.",
         );
+        let contraction = make_row("contraction", "4(x + 1)^3", "Don't skip the chain rule.");
+        let different = make_row("different", "5(x + 1)^3", "Do not skip the chain rule.");
+        assert_eq!(plain.fingerprint.document, invisible.fingerprint.document);
+        for candidate in [&contraction, &different] {
+            assert!(
+                dedup::jaccard(&plain.fingerprint.shingles, &candidate.fingerprint.shingles)
+                    >= dedup::NEAR_DUPLICATE_THRESHOLD
+            );
+        }
         let mut rejected = Vec::new();
-        let kept = dedup::run(vec![plain, equivalent, different], &mut rejected);
+        let kept = dedup::run(
+            vec![plain, invisible, contraction, different],
+            &mut rejected,
+        );
         assert_eq!(kept.len(), 2);
         assert_eq!(kept[1].checked.row.row_id, "different");
-        assert_eq!(rejected.len(), 1);
-        assert_eq!(rejected[0].code, "exact_duplicate");
+        assert_eq!(
+            rejected
+                .iter()
+                .map(|row| row.code.as_str())
+                .collect::<Vec<_>>(),
+            ["exact_duplicate", "near_duplicate"]
+        );
+    }
+
+    #[test]
+    fn oversized_statements_require_review_before_notation_processing() {
+        let statement = "4(".repeat(MAX_STATEMENT_BYTES / 2 + 1);
+        let file = PathBuf::from("oversized.json");
+        assert!(HeldOutItem::new(&file, &serde_json::json!({"statement": statement})).is_none());
+        let heldout = heldout_with(serde_json::json!({"statement": "Compute f'(2)."}));
+        let mut row = candidate().checked;
+        row.problem.as_mut().unwrap().statement = statement;
+        let row = dedup::fingerprinted(row);
+        assert_eq!(
+            contamination(&row, &heldout).map(|(code, _)| code),
+            Some("statement_notation_unverified")
+        );
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Conservative notation normalization shared by both overlap checks.
+//! Conservative notation normalization for individual problem statements.
 
 use crate::dedup;
 
@@ -8,23 +8,34 @@ use markup::strip_inline_math_formatting;
 use number::group_numeric_square_roots;
 use number::{canonicalize_whole_decimals, ends_with_numeric_factor, identifier_character};
 
-/// Canonicalize a numeric factor before a group while parentheses are still
-/// present. This equates 4(x + 1), 4*(x + 1) and equivalent adjacent
-/// factors without changing digit-suffixed identifiers such as f2(x).
-pub(super) fn canonicalize(text: &str) -> String {
-    let statement = strip_inline_math_formatting(&text.to_ascii_lowercase())
-        .replace(r"\,", " ")
-        .replace('\u{ff3b}', "[")
-        .replace('\u{ff3d}', "]");
-    let without_citation_brackets = separate_inline_citations(&statement);
-    let folded: String = without_citation_brackets
-        .chars()
-        .map(dedup::fold_glyph)
-        .collect();
-    let numbers = canonicalize_whole_decimals(&folded);
-    let grouped = normalize_group_delimiters(&group_numeric_square_roots(&numbers));
-    let grouped = canonicalize_grouped_radicals(&grouped);
-    canonicalize_grouped_products(&grouped)
+/// Keep statement rescans bounded. Dialogue turns and metadata never enter
+/// the notation parser. Oversized statements require a separate review.
+pub(crate) const MAX_STATEMENT_BYTES: usize = 4096;
+
+#[derive(Clone, Copy)]
+pub(crate) struct Statement<'a>(&'a str);
+
+impl<'a> Statement<'a> {
+    pub(crate) fn checked(text: &'a str) -> Option<Self> {
+        (text.len() <= MAX_STATEMENT_BYTES).then_some(Self(text))
+    }
+
+    pub(crate) fn fingerprint(self) -> dedup::Fingerprint {
+        let statement = strip_inline_math_formatting(&self.0.to_ascii_lowercase())
+            .replace(r"\,", " ")
+            .replace('\u{ff3b}', "[")
+            .replace('\u{ff3d}', "]");
+        let without_citation_brackets = separate_inline_citations(&statement);
+        let folded: String = without_citation_brackets
+            .chars()
+            .map(dedup::fold_glyph)
+            .collect();
+        let grouped = normalize_group_delimiters(&group_numeric_square_roots(
+            &canonicalize_whole_decimals(&folded),
+        ));
+        let grouped = canonicalize_grouped_radicals(&grouped);
+        dedup::fingerprint_statement(&canonicalize_grouped_products(&grouped))
+    }
 }
 
 fn canonicalize_grouped_products(grouped: &str) -> String {
@@ -34,7 +45,14 @@ fn canonicalize_grouped_products(grouped: &str) -> String {
         let segment = &grouped[start..offset];
         let left = segment.trim_end();
         let before_star = left.strip_suffix('*').unwrap_or(left).trim_end();
-        if is_grouped_factor(before_star)
+        let whitespace_before_group = &segment[left.len()..];
+        let paragraph_break = whitespace_before_group
+            .bytes()
+            .filter(|&ch| ch == b'\n')
+            .nth(1)
+            .is_some();
+        if !paragraph_break
+            && is_grouped_factor(before_star)
             && Group::after_open(&grouped[offset + 1..]).is_some_and(Group::looks_mathematical)
         {
             canonical.push_str(before_star);

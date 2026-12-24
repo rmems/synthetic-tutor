@@ -20,7 +20,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::{RejectedRow, Stage, checks::CheckedRow};
+use crate::{RejectedRow, Stage, checks::CheckedRow, notation::Statement};
 
 /// Jaccard similarity at or above which two rows count as near duplicates.
 pub const NEAR_DUPLICATE_THRESHOLD: f64 = 0.85;
@@ -58,11 +58,23 @@ pub fn fingerprinted(row: CheckedRow) -> Fingerprinted {
 /// Keep rows whose document is neither an exact nor a near duplicate of a
 /// kept row; reject the rest with `exact_duplicate` / `near_duplicate`.
 pub fn run(candidates: Vec<Fingerprinted>, rejected: &mut Vec<RejectedRow>) -> Vec<Fingerprinted> {
-    let mut kept: Vec<Fingerprinted> = Vec::new();
+    let mut kept: Vec<(Fingerprinted, Option<Fingerprint>)> = Vec::new();
     for row in candidates {
-        if let Some(other) = kept
+        let statement = row
+            .checked
+            .problem
+            .as_ref()
+            .and_then(|problem| Statement::checked(&problem.statement))
+            .map(Statement::fingerprint);
+        let same_math = |other: &Option<Fingerprint>| match (&statement, other) {
+            (Some(left), Some(right)) => {
+                math_signature(&left.document) == math_signature(&right.document)
+            }
+            _ => true,
+        };
+        if let Some((other, _)) = kept
             .iter()
-            .find(|k| k.fingerprint.document == row.fingerprint.document)
+            .find(|(k, math)| k.fingerprint.document == row.fingerprint.document && same_math(math))
         {
             rejected.push(row.checked.rejected(
                 Stage::Dedup,
@@ -71,20 +83,19 @@ pub fn run(candidates: Vec<Fingerprinted>, rejected: &mut Vec<RejectedRow>) -> V
             ));
             continue;
         }
-        if let Some((other, similarity)) = kept
+        if let Some((other, _, similarity)) = kept
             .iter()
-            .map(|k| {
+            .map(|(k, math)| {
                 (
                     k,
+                    math,
                     jaccard(&k.fingerprint.shingles, &row.fingerprint.shingles),
                 )
             })
-            .filter(|(other, similarity)| {
-                *similarity >= NEAR_DUPLICATE_THRESHOLD
-                    && math_signature(&other.fingerprint.document)
-                        == math_signature(&row.fingerprint.document)
+            .filter(|(_, math, similarity)| {
+                *similarity >= NEAR_DUPLICATE_THRESHOLD && same_math(math)
             })
-            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .max_by(|a, b| a.2.total_cmp(&b.2))
         {
             rejected.push(row.checked.rejected(
                 Stage::Dedup,
@@ -96,9 +107,9 @@ pub fn run(candidates: Vec<Fingerprinted>, rejected: &mut Vec<RejectedRow>) -> V
             ));
             continue;
         }
-        kept.push(row);
+        kept.push((row, statement));
     }
-    kept
+    kept.into_iter().map(|(row, _)| row).collect()
 }
 
 /// The text a row is compared on: problem text plus every non-system turn.
@@ -133,7 +144,11 @@ const MATH_OPERATORS: &[char] = &['+', '-', '*', '/', '^', '=', '<', '>', '\'', 
 /// Brackets, spacing and prose punctuation are rendering; operators and
 /// signs change the math.
 pub fn normalize(text: &str) -> String {
-    normalize_with(&strip_emphasis(text), MATH_OPERATORS, false)
+    normalize_with(
+        &strip_emphasis(text).replace('\u{2062}', " "),
+        MATH_OPERATORS,
+        false,
+    )
 }
 
 const STATEMENT_OPERATORS: &[char] = &['+', '-', '*', '/', '^', '=', '<', '>', '\'', '√', '(', ')'];
@@ -279,7 +294,8 @@ impl<'a> MathTokens<'a> {
     }
 
     fn standard_function_call(&self, index: usize) -> bool {
-        is_standard_function(self.token(index)) && self.tokens.get(index + 1) == Some(&"(")
+        (is_standard_function(self.token(index)) || function_name(self.token(index)))
+            && self.tokens.get(index + 1) == Some(&"(")
     }
 
     fn digit_context(&self, index: usize) -> bool {
@@ -449,7 +465,7 @@ fn has_standard_function_arguments(tokens: &[&str], open: usize, close: usize) -
         return false;
     };
     let arguments = &tokens[open + 1..close];
-    is_standard_function(name)
+    (is_standard_function(name) || function_name(name))
         && arguments.iter().any(|word| is_scalar_atom(word))
         && arguments
             .iter()
@@ -493,16 +509,59 @@ fn function_name(token: &str) -> bool {
 
 /// The fingerprint of already-normalized or raw `text`.
 pub fn fingerprint(text: &str) -> Fingerprint {
-    fingerprint_statement(&crate::notation::canonicalize(text))
+    let document = normalize(text);
+    let shingles = shingles(&document);
+    Fingerprint { document, shingles }
 }
 
 /// Preserve parentheses when comparing problem statements, where grouping
 /// can change the posed expression even if every other token is identical.
 pub(crate) fn fingerprint_statement(text: &str) -> Fingerprint {
-    Fingerprint {
-        document: normalize_with(text, STATEMENT_OPERATORS, true),
-        shingles: shingles(&normalize_with(text, MATH_OPERATORS, true)),
+    let words = normalize_with(text, STATEMENT_OPERATORS, true);
+    let document = compact_numeric_coefficients(&words);
+    let shingles = shingles(&normalize_with(&document, MATH_OPERATORS, true));
+    Fingerprint { document, shingles }
+}
+
+/// Explicit and juxtaposed numeric coefficients agree in a product.
+/// Leave division and exponent operands and possible function calls alone.
+fn compact_numeric_coefficients(document: &str) -> String {
+    let tokens: Vec<_> = document.split_ascii_whitespace().collect();
+    let mut compact = String::with_capacity(document.len());
+    let mut cursor = 0;
+    while cursor < tokens.len() {
+        push_separator(&mut compact);
+        compact.push_str(tokens[cursor]);
+        if has_explicit_numeric_coefficient(&tokens, cursor) {
+            compact.push_str(tokens[cursor + 2]);
+            cursor += 2;
+        }
+        cursor += 1;
     }
+    compact
+}
+
+fn has_explicit_numeric_coefficient(tokens: &[&str], index: usize) -> bool {
+    let Some([number, "*", variable]) = tokens.get(index..index + 3) else {
+        return false;
+    };
+    let right = tokens.get(index + 3);
+    is_unsigned_number(number)
+        && function_name(variable)
+        && !follows_power_or_division(tokens, index)
+        && !matches!(right, Some(&("(" | "'")))
+}
+
+fn follows_power_or_division(tokens: &[&str], index: usize) -> bool {
+    let Some((left, previous)) = index.checked_sub(1).map(|i| (tokens[i], i)) else {
+        return false;
+    };
+    let operator = if arithmetic_binding(tokens, previous) == Some(UNARY) {
+        previous.checked_sub(1).map(|i| tokens[i])
+    } else {
+        Some(left)
+    };
+    matches!(operator, Some("/" | "^"))
 }
 
 /// Word [`SHINGLE_WORDS`]-shingle set of a normalized document. Documents
