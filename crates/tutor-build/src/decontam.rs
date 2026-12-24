@@ -208,13 +208,17 @@ fn inline_span_end(rest: &str, marker: u8, run: usize, before: &str) -> Option<u
     }
     let line = rest.lines().next()?;
     let follows_operand = run == 1 && marker != b'`' && ends_with_math_operand(before);
+    closing_marker_offsets(line, marker, run)
+        .find(|&index| !follows_operand || is_prose_span(&line[..index]))
+}
+
+fn closing_marker_offsets(line: &str, marker: u8, run: usize) -> impl Iterator<Item = usize> + '_ {
     line.match_indices(char::from(marker))
-        .filter(|&(index, _)| index > 0 && line.as_bytes()[index - 1] != marker)
+        .filter(move |&(index, _)| index > 0 && line.as_bytes()[index - 1] != marker)
         .map(|(index, _)| index)
-        .find(|&index| {
+        .filter(move |&index| {
             marker_run(&line.as_bytes()[index..], marker) == run
                 && closes_inline_span(line, index, marker, run)
-                && (!follows_operand || is_prose_span(&line[..index]))
         })
 }
 
