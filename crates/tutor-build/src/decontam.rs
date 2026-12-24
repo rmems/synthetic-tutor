@@ -18,6 +18,9 @@ use std::path::PathBuf;
 
 use crate::{BuildError, RejectedRow, Stage, dedup, input};
 
+mod notation;
+use notation::statement_fingerprint;
+
 /// The loaded held-out set: fingerprints of every held-out record plus the
 /// files they came from (recorded as inputs in the manifest).
 #[derive(Debug)]
@@ -145,306 +148,6 @@ impl HeldOutItem {
                 .and_then(serde_json::Value::as_str)
                 .map(statement_fingerprint),
         }
-    }
-}
-
-/// Canonicalize a numeric factor before a group while parentheses are still
-/// present. This equates 4(x + 1), 4*(x + 1) and equivalent adjacent
-/// factors without changing digit-suffixed identifiers such as f2(x).
-fn statement_fingerprint(statement: &str) -> dedup::Fingerprint {
-    let statement = strip_inline_math_formatting(statement)
-        .replace(r"\,", " ")
-        .replace('\u{2062}', "*")
-        .replace('\u{ff3b}', "[")
-        .replace('\u{ff3d}', "]");
-    let without_citation_brackets = separate_inline_citations(&statement);
-    let grouped =
-        normalize_group_delimiters(&group_numeric_square_roots(&without_citation_brackets));
-    let mut canonical = String::with_capacity(grouped.len());
-    let mut start = 0;
-    for (offset, _) in grouped.match_indices('(') {
-        let segment = &grouped[start..offset];
-        let left = segment.trim_end();
-        let before_star = left.strip_suffix('*').unwrap_or(left).trim_end();
-        let factor_before = before_star.ends_with(')') || ends_with_numeric_factor(before_star);
-        if factor_before && starts_math_group(&grouped[offset + 1..]) {
-            canonical.push_str(without_zero_fraction(before_star));
-            canonical.push('*');
-        } else {
-            canonical.push_str(segment);
-        }
-        start = offset;
-    }
-    canonical.push_str(&grouped[start..]);
-    dedup::fingerprint_statement(&canonical)
-}
-
-/// Recognize bare square roots only for an unsigned number followed by
-/// a delimiter or the end of the statement. Leave compound operands alone.
-fn group_numeric_square_roots(text: &str) -> String {
-    let mut grouped = String::with_capacity(text.len());
-    let mut start = 0;
-    for (name, _) in text.match_indices("sqrt") {
-        let after_name = name + "sqrt".len();
-        if text[..name].ends_with(identifier_character) {
-            continue;
-        }
-        if let Some((integer, end)) = bare_sqrt_argument(&text[after_name..]) {
-            grouped.push_str(&text[start..after_name]);
-            grouped.push('(');
-            grouped.push_str(integer);
-            grouped.push(')');
-            start = after_name + end;
-        }
-    }
-    grouped.push_str(&text[start..]);
-    grouped
-}
-
-fn bare_sqrt_argument(after_name: &str) -> Option<(&str, usize)> {
-    let remaining = after_name.trim_start();
-    if remaining.len() == after_name.len() {
-        return None;
-    }
-    let tail = after_unsigned_number(remaining);
-    let number = &remaining[..remaining.len() - tail.len()];
-    (!number.is_empty() && ends_bare_sqrt_argument(tail.trim_start()))
-        .then_some((number, after_name.len() - tail.len()))
-}
-
-fn after_unsigned_number(text: &str) -> &str {
-    let after_whole = text.trim_start_matches(|ch: char| ch.is_ascii_digit());
-    if after_whole.len() == text.len() {
-        return text;
-    }
-    after_whole
-        .strip_prefix('.')
-        .filter(|fraction| fraction.starts_with(|ch: char| ch.is_ascii_digit()))
-        .map_or(after_whole, |fraction| {
-            fraction.trim_start_matches(|ch: char| ch.is_ascii_digit())
-        })
-}
-
-fn ends_bare_sqrt_argument(tail: &str) -> bool {
-    match tail.chars().next() {
-        Some('.') => !tail[1..]
-            .trim_start()
-            .starts_with(|ch: char| ch.is_ascii_digit()),
-        Some(',') => !tail[1..].starts_with(|ch: char| ch.is_ascii_digit()),
-        Some(ch) => ")]};!?".contains(ch),
-        None => true,
-    }
-}
-
-fn identifier_character(ch: char) -> bool {
-    ch.is_alphanumeric() || ch == '_'
-}
-
-/// Unwrap paired inline Markdown spans before checking mathematical adjacency.
-/// Unpaired markers and asterisks between operands stay in the input.
-fn strip_inline_math_formatting(text: &str) -> String {
-    let mut plain = String::with_capacity(text.len());
-    append_inline_math(text, &mut plain, 8);
-    plain
-}
-
-fn append_inline_math(mut text: &str, plain: &mut String, nesting_left: u8) {
-    while let Some(start) = text.find(['*', '_', '\u{60}']) {
-        plain.push_str(&text[..start]);
-        let marker = text.as_bytes()[start];
-        let run = marker_run(&text.as_bytes()[start..], marker);
-        let rest = &text[start + run..];
-        if let Some(end) = inline_span_end(rest, marker, run, plain) {
-            append_inline_span(&rest[..end], plain, marker, nesting_left);
-            text = &rest[end + run..];
-        } else {
-            plain.push_str(&text[start..start + run]);
-            text = rest;
-        }
-    }
-    plain.push_str(text);
-}
-
-fn append_inline_span(span: &str, plain: &mut String, marker: u8, nesting_left: u8) {
-    if marker == b'`' || nesting_left == 0 {
-        plain.push_str(span);
-    } else {
-        append_inline_math(span, plain, nesting_left - 1);
-    }
-}
-
-fn marker_run(bytes: &[u8], marker: u8) -> usize {
-    bytes.iter().take_while(|&&ch| ch == marker).count()
-}
-
-fn inline_span_end(rest: &str, marker: u8, run: usize, before: &str) -> Option<usize> {
-    // Asterisks open emphasis at a boundary and touch the first character.
-    if marker != b'`' && !opens_emphasis(rest, run, before) {
-        return None;
-    }
-    let line = rest.lines().next()?;
-    let follows_operand = run == 1 && marker != b'`' && ends_with_math_operand(before);
-    closing_marker_offsets(line, marker, run)
-        .find(|&index| !follows_operand || is_prose_span(&line[..index], &line[index + run..]))
-}
-
-fn closing_marker_offsets(line: &str, marker: u8, run: usize) -> impl Iterator<Item = usize> + '_ {
-    line.match_indices(char::from(marker))
-        .filter(move |&(index, _)| index > 0 && line.as_bytes()[index - 1] != marker)
-        .map(|(index, _)| index)
-        .filter(move |&index| {
-            marker_run(&line.as_bytes()[index..], marker) == run
-                && closes_inline_span(line, index, marker, run)
-        })
-}
-
-fn opens_emphasis(rest: &str, run: usize, before: &str) -> bool {
-    let at_boundary = before
-        .chars()
-        .next_back()
-        .is_none_or(|ch| ch.is_whitespace() || "([{:;,".contains(ch));
-    let touches_content = rest.chars().next().is_some_and(|ch| !ch.is_whitespace());
-    run <= 2 && at_boundary && touches_content
-}
-
-fn is_prose_span(span: &str, after_span: &str) -> bool {
-    if matches!(span, "is" | "are" | "was" | "were") {
-        let word = after_span.trim_start_matches(char::is_whitespace);
-        return word.len() < after_span.len() && starts_prose_word(word);
-    }
-    span.split_ascii_whitespace()
-        .filter(|word| word.len() > 1 && word.bytes().all(|ch| ch.is_ascii_alphabetic()))
-        .filter(|word| !dedup::is_standard_function(word))
-        .nth(1)
-        .is_some()
-}
-
-fn starts_prose_word(text: &str) -> bool {
-    let word = text.split_ascii_whitespace().next().unwrap_or("");
-    let word = word.trim_end_matches(|ch| ".,;:!?)".contains(ch));
-    word.len() > 1
-        && word.bytes().all(|ch| ch.is_ascii_alphabetic())
-        && !dedup::is_standard_function(word)
-}
-
-fn ends_with_math_operand(before: &str) -> bool {
-    let before = before.trim_end();
-    let last_word = before.rsplit(|ch: char| !ch.is_ascii_alphanumeric()).next();
-    before.ends_with([')', ']', '}'])
-        || last_word.is_some_and(dedup::is_scalar_atom)
-        || ends_with_numeric_factor(before)
-}
-
-fn closes_inline_span(line: &str, index: usize, marker: u8, run: usize) -> bool {
-    if marker == b'`' {
-        return true;
-    }
-    !line[..index].ends_with(char::is_whitespace)
-        && line[index + run..]
-            .chars()
-            .next()
-            .is_none_or(|ch| ch.is_whitespace() || "()[]{}.,;:!?^*/+-".contains(ch))
-}
-
-/// Recognize a separated numeric citation at the transition back to prose.
-/// Keep the citation digits for similarity scoring. Attached brackets and
-/// brackets adjacent to arithmetic retain their grouping semantics.
-fn separate_inline_citations(statement: &str) -> String {
-    let mut result = String::with_capacity(statement.len());
-    let mut start = 0;
-    for (open, _) in statement.match_indices('[') {
-        if let Some(end) = inline_citation_end(statement, open) {
-            result.push_str(&statement[start..open]);
-            result.push_str(&statement[open + 1..end - 1]);
-            start = end;
-        }
-    }
-    result.push_str(&statement[start..]);
-    result
-}
-
-fn inline_citation_end(statement: &str, open: usize) -> Option<usize> {
-    if !statement[..open].ends_with(char::is_whitespace) {
-        return None;
-    }
-    let (label, prose) = statement[open + 1..].split_once(']')?;
-    let numeric_label = !label.is_empty() && label.bytes().all(|ch| ch.is_ascii_digit());
-    if !numeric_label || !prose.starts_with(char::is_whitespace) {
-        return None;
-    }
-    // A single letter could be an implicitly multiplied variable.
-    let mut words = prose.split_whitespace();
-    let prose_word = |word: &str| word.len() > 1 && word.bytes().all(|ch| ch.is_ascii_alphabetic());
-    (words.next().is_some_and(prose_word) && words.next().is_some_and(prose_word))
-        .then_some(open + label.len() + 2)
-}
-
-fn normalize_group_delimiters(statement: &str) -> String {
-    statement
-        .chars()
-        .map(|ch| match ch {
-            '[' | '{' | '\u{ff08}' | '\u{ff5b}' => '(',
-            ']' | '}' | '\u{ff09}' | '\u{ff5d}' => ')',
-            _ => ch,
-        })
-        .collect()
-}
-
-fn starts_math_group(after_open: &str) -> bool {
-    matching_group_end(after_open).is_some_and(|end| is_math_group(after_open[..end].trim()))
-}
-
-fn is_math_group(group: &str) -> bool {
-    let folded: String = group.chars().map(dedup::fold_glyph).collect();
-    let atom = folded.trim_matches(|ch: char| ch == '(' || ch == ')' || ch.is_whitespace());
-    if dedup::is_scalar_atom(atom) {
-        return true;
-    }
-    let separator = |ch: char| ch.is_whitespace() || "()+-*/^=.".contains(ch);
-    let mut words = folded.split(separator).filter(|word| !word.is_empty());
-    folded.contains(['+', '-', '*', '/', '^', '=', '('])
-        && words.next().is_some_and(dedup::is_math_word)
-        && words.all(dedup::is_math_word)
-}
-
-fn matching_group_end(after_open: &str) -> Option<usize> {
-    let mut depth = 0;
-    after_open.char_indices().find_map(|(offset, ch)| match ch {
-        '(' => {
-            depth += 1;
-            None
-        }
-        ')' if depth == 0 => Some(offset),
-        ')' => {
-            depth -= 1;
-            None
-        }
-        _ => None,
-    })
-}
-
-fn ends_with_numeric_factor(before_group: &str) -> bool {
-    numeric_factor(before_group.trim_end()).is_some()
-}
-
-fn numeric_factor(text: &str) -> Option<&str> {
-    let prefix = text.trim_end_matches(|ch: char| ch.is_ascii_digit() || ch == '.');
-    let number = &text[prefix.len()..];
-    if prefix.ends_with(identifier_character) || number.is_empty() {
-        return None;
-    }
-    (number.bytes().all(|ch| ch.is_ascii_digit()) || dedup::decimal_parts(number).is_some())
-        .then_some(number)
-}
-
-fn without_zero_fraction(text: &str) -> &str {
-    let Some((_, fraction)) = numeric_factor(text).and_then(dedup::decimal_parts) else {
-        return text;
-    };
-    if fraction.bytes().all(|ch| ch == b'0') {
-        &text[..text.len() - fraction.len() - 1]
-    } else {
-        text
     }
 }
 
@@ -809,7 +512,13 @@ mod tests {
         check_frozen_variants(
             "chain",
             "4(4 - 3t)^3",
-            &["4.0(4 - 3t)^3", "4.000*(4 - 3t)^3"],
+            &[
+                "4.0(4 - 3t)^3",
+                "4.000*(4 - 3t)^3",
+                "4.0 \u{00d7} (4 - 3t)^3",
+                "4.0 \u{22c5} (4 - 3t)^3",
+                "4.0\u{2062}(4 - 3t)^3",
+            ],
             true,
         );
         check_frozen_variants(
@@ -823,16 +532,27 @@ mod tests {
     }
 
     #[test]
+    fn whole_decimal_evaluation_points_match_without_changing_the_value() {
+        check_frozen_variants("chain", "t = 1 using", &["t = 1.00 using"], true);
+        check_frozen_variants("chain", "t = 1 using", &["t = 1.01 using"], false);
+    }
+
+    #[test]
+    fn derivative_primes_are_retained_in_mathematical_groups() {
+        assert_eq!(
+            statement_fingerprint("4(f'(x)+1)").document,
+            statement_fingerprint("4*(f'(x)+1)").document
+        );
+        check_expression_overlap("4(f'(x)+1)", "4(f(x)+1)", false);
+    }
+
+    #[test]
     fn nested_emphasis_matches_but_code_span_contents_stay_literal() {
         check_frozen_variants(
             "chain",
             "using only 4(4 - 3t)^3.",
             &["using __only *4(4 - 3t)^3*.__"],
             true,
-        );
-        assert_eq!(
-            strip_inline_math_formatting("__Use \u{60}*x*\u{60}.__"),
-            "Use *x*."
         );
     }
 
@@ -847,18 +567,27 @@ mod tests {
         check_frozen_variants("implicit", "sqrt(5)", &["sqrt 6", "sqrt(5 + 1)"], false);
         check_expression_overlap("sqrt(5 + 1)", "sqrt 5 + 1", false);
         check_expression_overlap("sqrt(5^2)", "sqrt 5^2", false);
-        assert_eq!(
-            group_numeric_square_roots("Use sqrt 2.25."),
-            "Use sqrt(2.25)."
+    }
+
+    #[test]
+    fn grouped_radicals_match_without_erasing_the_function_or_its_scope() {
+        check_frozen_variants(
+            "implicit",
+            "sqrt(5)",
+            &["\u{221a}(5)", "\u{221a} [5]"],
+            true,
+        );
+        check_frozen_variants(
+            "implicit",
+            "sqrt(5)",
+            &["\u{221a}(6)", "5", "\u{221a}5"],
+            false,
         );
         assert_eq!(
-            group_numeric_square_roots("Use varsqrt 5,4."),
-            "Use varsqrt 5,4."
+            statement_fingerprint("sqrt(x+1)").document,
+            statement_fingerprint("\u{221a}(x+1)").document
         );
-        assert_eq!(
-            group_numeric_square_roots("Use sqrt 5 . 6."),
-            "Use sqrt 5 . 6."
-        );
+        check_expression_overlap("sqrt(x+1)", "\u{221a}(x)+1", false);
     }
 
     #[test]
@@ -869,8 +598,6 @@ mod tests {
             &["h = 0 *is* excluded"],
             true,
         );
-        assert_eq!(strip_inline_math_formatting("2 *x* 4"), "2 *x* 4");
-        assert_eq!(strip_inline_math_formatting("2 *is* 4"), "2 *is* 4");
     }
 
     #[test]

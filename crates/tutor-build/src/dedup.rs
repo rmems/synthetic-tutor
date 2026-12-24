@@ -119,7 +119,7 @@ pub fn document(row: &CheckedRow) -> String {
 /// Math operators kept as their own tokens by [`normalize`]: dropping them
 /// would make `x^4 - 3x^2` and `x^4 + 3x^2` (different problems with
 /// different answers) the same text.
-const MATH_OPERATORS: &[char] = &['+', '-', '*', '/', '^', '=', '<', '>', '\''];
+const MATH_OPERATORS: &[char] = &['+', '-', '*', '/', '^', '=', '<', '>', '\'', '√'];
 
 /// Normalize `text` for comparison: lowercase ASCII, fold equivalent
 /// Unicode operator glyphs to ASCII (`−` → `-`, `′` → `'`, `×` → `*`, …),
@@ -132,7 +132,7 @@ pub fn normalize(text: &str) -> String {
     normalize_with(&strip_emphasis(text), MATH_OPERATORS, false)
 }
 
-const STATEMENT_OPERATORS: &[char] = &['+', '-', '*', '/', '^', '=', '<', '>', '\'', '(', ')'];
+const STATEMENT_OPERATORS: &[char] = &['+', '-', '*', '/', '^', '=', '<', '>', '\'', '√', '(', ')'];
 
 fn normalize_with(text: &str, operators: &[char], keep_decimals: bool) -> String {
     let mut out = String::with_capacity(text.len());
@@ -458,7 +458,7 @@ pub(crate) fn is_scalar_atom(word: &str) -> bool {
         || matches!(word.as_bytes(), [b'a'..=b'z' | b'A'..=b'Z'])
 }
 
-fn is_unsigned_number(word: &str) -> bool {
+pub(crate) fn is_unsigned_number(word: &str) -> bool {
     (!word.is_empty() && word.bytes().all(|ch| ch.is_ascii_digit()))
         || decimal_parts(word).is_some()
 }
