@@ -183,8 +183,22 @@ fn normalize_group_delimiters(statement: &str) -> String {
 }
 
 fn starts_math_group(after_open: &str) -> bool {
+    matching_group_end(after_open).is_some_and(|end| is_math_group(after_open[..end].trim()))
+}
+
+fn is_math_group(group: &str) -> bool {
+    let atom = group.trim_matches(|ch: char| ch == '(' || ch == ')' || ch.is_whitespace());
+    (atom.len() == 1 && atom.starts_with(|ch: char| ch.is_ascii_alphanumeric()))
+        || (starts_math_operand(group)
+            && group
+                .chars()
+                .map(dedup::fold_glyph)
+                .any(|ch| "+-*/^=".contains(ch)))
+}
+
+fn matching_group_end(after_open: &str) -> Option<usize> {
     let mut depth = 0;
-    let end = after_open.char_indices().find_map(|(offset, ch)| match ch {
+    after_open.char_indices().find_map(|(offset, ch)| match ch {
         '(' => {
             depth += 1;
             None
@@ -195,18 +209,7 @@ fn starts_math_group(after_open: &str) -> bool {
             None
         }
         _ => None,
-    });
-    let Some(end) = end else {
-        return false;
-    };
-    let group = after_open[..end].trim();
-    let atom = group.trim_matches(|ch: char| ch == '(' || ch == ')' || ch.is_whitespace());
-    (atom.len() == 1 && atom.starts_with(|ch: char| ch.is_ascii_alphanumeric()))
-        || (starts_math_operand(group)
-            && group
-                .chars()
-                .map(dedup::fold_glyph)
-                .any(|ch| "+-*/^=".contains(ch)))
+    })
 }
 
 fn starts_math_operand(group: &str) -> bool {
@@ -217,7 +220,7 @@ fn starts_math_operand(group: &str) -> bool {
         return true;
     }
     let end = operand.trim_start_matches(|ch: char| ch.is_ascii_alphanumeric());
-    operand.len() - end.len() == 1 || (!end.is_empty() && end.starts_with('('))
+    operand.len() - end.len() == 1 || end.starts_with('(')
 }
 
 fn ends_with_numeric_factor(before_group: &str) -> bool {
