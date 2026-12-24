@@ -8,8 +8,8 @@ use markup::strip_inline_math_formatting;
 use number::group_numeric_square_roots;
 use number::{canonicalize_whole_decimals, ends_with_numeric_factor, identifier_character};
 
-/// Keep statement rescans bounded. Dialogue turns and metadata never enter
-/// the notation parser. Oversized statements require a separate review.
+/// Keep rescans bounded to a problem statement or a handwritten student prompt.
+/// Tutor turns and metadata never enter the parser.
 pub(crate) const MAX_STATEMENT_BYTES: usize = 4096;
 
 #[derive(Clone, Copy)]
@@ -43,19 +43,10 @@ fn canonicalize_grouped_products(grouped: &str) -> String {
     let mut start = 0;
     for (offset, _) in grouped.match_indices('(') {
         let segment = &grouped[start..offset];
-        let left = segment.trim_end();
-        let before_star = left.strip_suffix('*').unwrap_or(left).trim_end();
-        let whitespace_before_group = &segment[left.len()..];
-        let paragraph_break = whitespace_before_group
-            .bytes()
-            .filter(|&ch| ch == b'\n')
-            .nth(1)
-            .is_some();
-        if !paragraph_break
-            && is_grouped_factor(before_star)
-            && Group::after_open(&grouped[offset + 1..]).is_some_and(Group::looks_mathematical)
-        {
-            canonical.push_str(before_star);
+        let factor = GroupFactor::before_open(segment);
+        let group = Group::after_open(&grouped[offset + 1..]);
+        if let Some((factor, _)) = factor.zip(group.filter(|group| group.looks_mathematical())) {
+            canonical.push_str(factor.0);
             canonical.push('*');
         } else {
             canonical.push_str(segment);
@@ -66,8 +57,22 @@ fn canonicalize_grouped_products(grouped: &str) -> String {
     canonical
 }
 
-fn is_grouped_factor(before: &str) -> bool {
-    before.ends_with(')') || ends_with_numeric_factor(before)
+struct GroupFactor<'a>(&'a str);
+
+impl<'a> GroupFactor<'a> {
+    fn before_open(segment: &'a str) -> Option<Self> {
+        let left = segment.trim_end();
+        let factor = left.strip_suffix('*').unwrap_or(left).trim_end();
+        if segment[factor.len()..]
+            .bytes()
+            .filter(|&ch| ch == b'\n')
+            .nth(1)
+            .is_some()
+        {
+            return None;
+        }
+        (factor.ends_with(')') || ends_with_numeric_factor(factor)).then_some(Self(factor))
+    }
 }
 
 fn canonicalize_grouped_radicals(text: &str) -> String {
@@ -90,7 +95,7 @@ fn has_grouped_radicand(argument: &str) -> bool {
         .trim_start()
         .strip_prefix('(')
         .and_then(Group::after_open)
-        .is_some_and(Group::looks_mathematical)
+        .is_some_and(|group| group.looks_mathematical())
 }
 
 /// Recognize a separated numeric citation at the transition back to prose.
@@ -144,7 +149,7 @@ impl<'a> Group<'a> {
         matching_group_end(rest).map(|end| Self(rest[..end].trim()))
     }
 
-    fn looks_mathematical(self) -> bool {
+    fn looks_mathematical(&self) -> bool {
         let atom = self
             .0
             .trim_matches(|ch: char| ch == '(' || ch == ')' || ch.is_whitespace());

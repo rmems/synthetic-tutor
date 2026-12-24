@@ -232,21 +232,39 @@ fn contamination(row: &dedup::Fingerprinted, heldout: &HeldOut) -> Option<(&'sta
             format!("problem_id {problem_id:?} is held out by {}", item.origin),
         ));
     }
-    let statement = match &row.checked.problem {
-        Some(problem) => Some(match Statement::checked(&problem.statement) {
-            Some(statement) => statement.fingerprint(),
-            None => {
-                return Some((
-                    "statement_notation_unverified",
-                    format!("{STATEMENT_TOO_LONG} ({MAX_STATEMENT_BYTES} bytes)"),
-                ));
-            }
-        }),
-        None => None,
+    let statement = match verified_statement(row) {
+        Ok(statement) => statement,
+        Err(()) => {
+            return Some((
+                "statement_notation_unverified",
+                format!("{STATEMENT_TOO_LONG} ({MAX_STATEMENT_BYTES} bytes)"),
+            ));
+        }
     };
+    exact_text_match(row, heldout, statement.as_ref())
+        .or_else(|| near_text_match(row, heldout, statement.as_ref()))
+}
+
+fn verified_statement(row: &dedup::Fingerprinted) -> Result<Option<dedup::Fingerprint>, ()> {
+    row.checked
+        .problem
+        .as_ref()
+        .map(|problem| {
+            Statement::checked(&problem.statement)
+                .map(Statement::fingerprint)
+                .ok_or(())
+        })
+        .transpose()
+}
+
+fn exact_text_match(
+    row: &dedup::Fingerprinted,
+    heldout: &HeldOut,
+    statement: Option<&dedup::Fingerprint>,
+) -> Option<(&'static str, String)> {
     if let Some(item) = heldout.items.iter().find(|item| {
         item.fingerprint.document == row.fingerprint.document
-            && !poses_different_math(item, statement.as_ref())
+            && !poses_different_math(item, statement)
     }) {
         return Some((
             "heldout_exact_match",
@@ -255,7 +273,7 @@ fn contamination(row: &dedup::Fingerprinted, heldout: &HeldOut) -> Option<(&'sta
     }
     // An identical problem statement under a different `problem_id` still
     // contaminates; compare statements directly when both records have one.
-    if let Some(fingerprint) = &statement
+    if let Some(fingerprint) = statement
         && let Some(item) = heldout.items.iter().find(|item| {
             item.statement
                 .as_ref()
@@ -267,14 +285,22 @@ fn contamination(row: &dedup::Fingerprinted, heldout: &HeldOut) -> Option<(&'sta
             format!("problem statement matches {}", item.origin),
         ));
     }
+    None
+}
+
+fn near_text_match(
+    row: &dedup::Fingerprinted,
+    heldout: &HeldOut,
+    statement: Option<&dedup::Fingerprint>,
+) -> Option<(&'static str, String)> {
     heldout
         .items
         .iter()
-        .filter(|item| !poses_different_math(item, statement.as_ref()))
+        .filter(|item| !poses_different_math(item, statement))
         .map(|item| {
             let mut similarity =
                 dedup::jaccard(&item.fingerprint.shingles, &row.fingerprint.shingles);
-            if let (Some(held), Some(candidate)) = (&item.statement, &statement) {
+            if let (Some(held), Some(candidate)) = (&item.statement, statement) {
                 similarity = similarity.max(dedup::jaccard(&held.shingles, &candidate.shingles));
             }
             (item, similarity)
@@ -832,6 +858,71 @@ mod tests {
                 statement_fingerprint(ambiguous).document,
             );
         }
+    }
+
+    #[test]
+    fn derivative_argument_grouping_changes_the_posed_math() {
+        check_expression_overlap("g'(x+1)", "g'(x)+1", false);
+        check_expression_overlap("g''(x+1)", "g''(x)+1", false);
+        assert_eq!(
+            statement_fingerprint("g'(x+1)").document,
+            statement_fingerprint("g\u{2032} (x + 1)").document
+        );
+    }
+
+    #[test]
+    fn decimal_juxtaposed_coefficients_preserve_value_and_scope() {
+        check_frozen_variants("definition-secant", "3x^2", &["3.0x^2", "3.00 * x^2"], true);
+        check_frozen_variants("definition-secant", "3x^2", &["3.01x^2", "(3.0x)^2"], false);
+        for token in ["3.0e2", "3.0xy"] {
+            assert!(
+                statement_fingerprint(&format!("Differentiate {token}."))
+                    .document
+                    .ends_with(token)
+            );
+        }
+    }
+
+    #[test]
+    fn handwritten_gold_uses_the_student_request_to_keep_distinct_math() {
+        let make = |id: &str, negative: bool| {
+            let mut checked = candidate().checked;
+            checked.problem = None;
+            checked.row.row_id = id.to_owned();
+            checked.row.problem_id = format!("gold-{id}");
+            checked.row.turns.last_mut().unwrap().content.push_str(concat!(
+                " When checking your work, start by writing the derivative as a function. ",
+                "Then substitute the requested input. Squaring a positive number and squaring ",
+                "its opposite gives the same value. The question still specifies which point to use."
+            ));
+            if negative {
+                for turn in &mut checked.row.turns {
+                    turn.content = turn
+                        .content
+                        .replace("f\u{2032}(2)", "f\u{2032}(-2)")
+                        .replace("3\u{00b7}2\u{00b2}", "3\u{00b7}(-2)\u{00b2}");
+                }
+            }
+            dedup::fingerprinted(checked)
+        };
+        let positive = make("positive", false);
+        let negative = make("negative", true);
+        let duplicate = make("positive-copy", false);
+        assert!(
+            dedup::jaccard(
+                &positive.fingerprint.shingles,
+                &negative.fingerprint.shingles
+            ) >= dedup::NEAR_DUPLICATE_THRESHOLD
+        );
+        let mut rejected = Vec::new();
+        let kept = dedup::run(vec![positive, negative, duplicate], &mut rejected);
+        let ids: Vec<_> = kept
+            .iter()
+            .map(|row| row.checked.row.row_id.as_str())
+            .collect();
+        assert_eq!(ids, ["positive", "negative"]);
+        assert_eq!(rejected.len(), 1);
+        assert_eq!(rejected[0].row_id.as_deref(), Some("positive-copy"));
     }
 
     #[test]

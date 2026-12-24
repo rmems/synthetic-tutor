@@ -60,17 +60,12 @@ pub fn fingerprinted(row: CheckedRow) -> Fingerprinted {
 pub fn run(candidates: Vec<Fingerprinted>, rejected: &mut Vec<RejectedRow>) -> Vec<Fingerprinted> {
     let mut kept: Vec<(Fingerprinted, Option<Fingerprint>)> = Vec::new();
     for row in candidates {
-        let statement = row
-            .checked
-            .problem
-            .as_ref()
-            .and_then(|problem| Statement::checked(&problem.statement))
-            .map(Statement::fingerprint);
+        let statement = posed_question(&row.checked).map(Statement::fingerprint);
         let same_math = |other: &Option<Fingerprint>| match (&statement, other) {
             (Some(left), Some(right)) => {
                 math_signature(&left.document) == math_signature(&right.document)
             }
-            _ => true,
+            _ => false,
         };
         if let Some((other, _)) = kept
             .iter()
@@ -110,6 +105,21 @@ pub fn run(candidates: Vec<Fingerprinted>, rejected: &mut Vec<RejectedRow>) -> V
         kept.push((row, statement));
     }
     kept.into_iter().map(|(row, _)| row).collect()
+}
+
+/// Handwritten gold can lack verified problem metadata. Only the first
+/// student prompt stands in for the statement, never the tutor's prose.
+fn posed_question(row: &CheckedRow) -> Option<Statement<'_>> {
+    let text = if let Some(problem) = &row.problem {
+        &problem.statement
+    } else {
+        &row.row
+            .turns
+            .iter()
+            .find(|turn| turn.role == tutor_schema::Role::Student)?
+            .content
+    };
+    Statement::checked(text)
 }
 
 /// The text a row is compared on: problem text plus every non-system turn.
@@ -289,13 +299,13 @@ impl<'a> MathTokens<'a> {
         let token = self.token(index);
         Self::operator(token)
             || self.function_context(index)
-            || self.standard_function_call(index)
+            || self.function_call(index)
             || (token.chars().any(|ch| ch.is_ascii_digit()) && self.digit_context(index))
     }
 
-    fn standard_function_call(&self, index: usize) -> bool {
-        (is_standard_function(self.token(index)) || function_name(self.token(index)))
-            && self.tokens.get(index + 1) == Some(&"(")
+    fn function_call(&self, index: usize) -> bool {
+        is_function_label(self.token(index))
+            && self.tokens[index + 1..].iter().find(|&&token| token != "'") == Some(&"(")
     }
 
     fn digit_context(&self, index: usize) -> bool {
@@ -386,7 +396,7 @@ fn close_group(tokens: &[&str], close: usize, groups: &mut Vec<(usize, u8)>, kee
     let Some((open, binding)) = groups.pop() else {
         return;
     };
-    let follows_function = has_standard_function_arguments(tokens, open, close);
+    let follows_function = has_function_arguments(tokens, open, close);
     let grouped = follows_function || group_changes_binding(tokens, open, close, binding);
     keep[open] = grouped;
     keep[close] = grouped;
@@ -430,11 +440,14 @@ fn arithmetic_binding(tokens: &[&str], index: usize) -> Option<u8> {
 }
 
 pub(crate) fn has_implicit_coefficient(token: &str) -> bool {
-    let Some((end, variable)) = token.char_indices().next_back() else {
-        return false;
-    };
+    split_coefficient(token).is_some()
+}
+
+fn split_coefficient(token: &str) -> Option<(&str, char)> {
+    let (end, variable) = token.char_indices().next_back()?;
     let coefficient = &token[..end];
-    variable.is_ascii_alphabetic() && is_unsigned_number(coefficient)
+    (variable.is_ascii_alphabetic() && is_unsigned_number(coefficient))
+        .then_some((coefficient, variable))
 }
 
 fn group_changes_binding(tokens: &[&str], open: usize, close: usize, binding: u8) -> bool {
@@ -460,12 +473,10 @@ fn binds_before_group(operator: &str, precedence: u8, binding: u8) -> bool {
     precedence > binding || (precedence == binding && matches!(operator, "-" | "/"))
 }
 
-fn has_standard_function_arguments(tokens: &[&str], open: usize, close: usize) -> bool {
-    let Some(name) = open.checked_sub(1).and_then(|index| tokens.get(index)) else {
-        return false;
-    };
+fn has_function_arguments(tokens: &[&str], open: usize, close: usize) -> bool {
+    let name = tokens[..open].iter().rev().find(|&&token| token != "'");
     let arguments = &tokens[open + 1..close];
-    (is_standard_function(name) || function_name(name))
+    name.is_some_and(|name| is_function_label(name))
         && arguments.iter().any(|word| is_scalar_atom(word))
         && arguments
             .iter()
@@ -503,6 +514,10 @@ pub(crate) fn is_standard_function(word: &str) -> bool {
     matches!(word, "sin" | "cos" | "tan" | "ln" | "log" | "sqrt" | "exp")
 }
 
+fn is_function_label(word: &str) -> bool {
+    is_standard_function(word) || function_name(word)
+}
+
 fn function_name(token: &str) -> bool {
     token.chars().count() == 1 && token.chars().all(|ch| ch.is_ascii_alphabetic())
 }
@@ -531,7 +546,7 @@ fn compact_numeric_coefficients(document: &str) -> String {
     let mut cursor = 0;
     while cursor < tokens.len() {
         push_separator(&mut compact);
-        compact.push_str(tokens[cursor]);
+        push_coefficient_token(&mut compact, tokens[cursor]);
         if has_explicit_numeric_coefficient(&tokens, cursor) {
             compact.push_str(tokens[cursor + 2]);
             cursor += 2;
@@ -539,6 +554,18 @@ fn compact_numeric_coefficients(document: &str) -> String {
         cursor += 1;
     }
     compact
+}
+
+fn push_coefficient_token(normalized: &mut String, token: &str) {
+    if let Some((coefficient, variable)) = split_coefficient(token)
+        && let Some((whole, fraction)) = decimal_parts(coefficient)
+        && fraction.bytes().all(|digit| digit == b'0')
+    {
+        normalized.push_str(whole);
+        normalized.push(variable);
+    } else {
+        normalized.push_str(token);
+    }
 }
 
 fn has_explicit_numeric_coefficient(tokens: &[&str], index: usize) -> bool {
