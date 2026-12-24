@@ -129,7 +129,7 @@ const MATH_OPERATORS: &[char] = &['+', '-', '*', '/', '^', '=', '<', '>', '\''];
 /// Brackets, spacing and prose punctuation are rendering; operators and
 /// signs change the math.
 pub fn normalize(text: &str) -> String {
-    normalize_with(text, MATH_OPERATORS)
+    normalize_with(&strip_emphasis(text), MATH_OPERATORS)
 }
 
 const STATEMENT_OPERATORS: &[char] = &['+', '-', '*', '/', '^', '=', '<', '>', '\'', '(', ')'];
@@ -137,7 +137,7 @@ const STATEMENT_OPERATORS: &[char] = &['+', '-', '*', '/', '^', '=', '<', '>', '
 fn normalize_with(text: &str, operators: &[char]) -> String {
     let mut out = String::with_capacity(text.len());
     let mut pending_space = false;
-    for ch in strip_emphasis(text).chars().map(fold_glyph) {
+    for ch in text.chars().map(fold_glyph) {
         let Some(operator) = token_kind(ch, operators) else {
             pending_space = true;
             continue;
@@ -258,7 +258,12 @@ impl<'a> MathTokens<'a> {
         let token = self.token(index);
         Self::operator(token)
             || self.function_context(index)
+            || self.standard_function_call(index)
             || (token.chars().any(|ch| ch.is_ascii_digit()) && self.digit_context(index))
+    }
+
+    fn standard_function_call(&self, index: usize) -> bool {
+        is_standard_function(self.token(index)) && self.tokens.get(index + 1) == Some(&"(")
     }
 
     fn digit_context(&self, index: usize) -> bool {
@@ -349,7 +354,8 @@ fn close_group(tokens: &[&str], close: usize, groups: &mut Vec<(usize, u8)>, kee
     let Some((open, binding)) = groups.pop() else {
         return;
     };
-    let grouped = group_changes_binding(tokens, open, close, binding);
+    let follows_function = open > 0 && is_standard_function(tokens[open - 1]);
+    let grouped = follows_function || group_changes_binding(tokens, open, close, binding);
     keep[open] = grouped;
     keep[close] = grouped;
 
@@ -419,6 +425,10 @@ fn binds_before_group(operator: &str, precedence: u8, binding: u8) -> bool {
     precedence > binding || (precedence == binding && matches!(operator, "-" | "/"))
 }
 
+pub(crate) fn is_standard_function(word: &str) -> bool {
+    matches!(word, "sin" | "cos" | "tan" | "ln" | "log" | "sqrt" | "exp")
+}
+
 fn function_name(token: &str) -> bool {
     token.chars().count() == 1 && token.chars().all(|ch| ch.is_ascii_alphabetic())
 }
@@ -433,7 +443,7 @@ pub fn fingerprint(text: &str) -> Fingerprint {
 pub(crate) fn fingerprint_statement(text: &str) -> Fingerprint {
     Fingerprint {
         document: normalize_with(text, STATEMENT_OPERATORS),
-        shingles: shingles(&normalize(text)),
+        shingles: shingles(&normalize_with(text, MATH_OPERATORS)),
     }
 }
 

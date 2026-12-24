@@ -152,7 +152,7 @@ impl HeldOutItem {
 /// present. This equates 4(x + 1), 4*(x + 1) and equivalent adjacent
 /// factors without changing digit-suffixed identifiers such as f2(x).
 fn statement_fingerprint(statement: &str) -> dedup::Fingerprint {
-    let statement = statement
+    let statement = strip_inline_math_formatting(statement)
         .replace(r"\,", " ")
         .replace('\u{ff3b}', "[")
         .replace('\u{ff3d}', "]");
@@ -174,6 +174,81 @@ fn statement_fingerprint(statement: &str) -> dedup::Fingerprint {
     }
     canonical.push_str(&grouped[start..]);
     dedup::fingerprint_statement(&canonical)
+}
+
+/// Unwrap paired inline Markdown spans before checking mathematical adjacency.
+/// Unpaired markers and asterisks between operands stay in the input.
+fn strip_inline_math_formatting(mut text: &str) -> String {
+    let mut plain = String::with_capacity(text.len());
+    while let Some(start) = text.find(['*', '\u{60}']) {
+        plain.push_str(&text[..start]);
+        let marker = text.as_bytes()[start];
+        let run = marker_run(&text[start..], marker);
+        let rest = &text[start + run..];
+        if let Some(end) = inline_span_end(rest, marker, run, &plain) {
+            plain.push_str(&rest[..end]);
+            text = &rest[end + run..];
+        } else {
+            plain.push_str(&text[start..start + run]);
+            text = rest;
+        }
+    }
+    plain.push_str(text);
+    plain
+}
+
+fn marker_run(text: &str, marker: u8) -> usize {
+    text.bytes().take_while(|&ch| ch == marker).count()
+}
+
+fn inline_span_end(rest: &str, marker: u8, run: usize, before: &str) -> Option<usize> {
+    // Asterisks open emphasis at a boundary and touch the first character.
+    if marker == b'*' && !opens_emphasis(rest, run, before) {
+        return None;
+    }
+    let line = rest.lines().next()?;
+    line.match_indices(char::from(marker))
+        .filter(|&(index, _)| index > 0 && line.as_bytes()[index - 1] != marker)
+        .map(|(index, _)| index)
+        .find(|&index| {
+            marker_run(&line[index..], marker) == run
+                && closes_inline_span(line, index, marker, run)
+        })
+}
+
+fn opens_emphasis(rest: &str, run: usize, before: &str) -> bool {
+    let at_boundary = before
+        .chars()
+        .next_back()
+        .is_none_or(|ch| ch.is_whitespace() || "([{:;,".contains(ch));
+    let touches_content = rest.chars().next().is_some_and(|ch| !ch.is_whitespace());
+    if !at_boundary || !touches_content {
+        return false;
+    }
+    match run {
+        1 => !ends_with_math_operand(before),
+        2 => true,
+        _ => false,
+    }
+}
+
+fn ends_with_math_operand(before: &str) -> bool {
+    let before = before.trim_end();
+    let last_word = before.rsplit(|ch: char| !ch.is_ascii_alphanumeric()).next();
+    before.ends_with([')', ']', '}'])
+        || last_word.is_some_and(is_scalar_atom)
+        || ends_with_numeric_factor(before)
+}
+
+fn closes_inline_span(line: &str, index: usize, marker: u8, run: usize) -> bool {
+    if marker != b'*' {
+        return true;
+    }
+    !line[..index].ends_with(char::is_whitespace)
+        && line[index + run..]
+            .chars()
+            .next()
+            .is_none_or(|ch| ch.is_whitespace() || "()[]{}.,;:!?^*/+-".contains(ch))
 }
 
 /// Recognize a separated numeric citation at the transition back to prose.
@@ -225,14 +300,33 @@ fn starts_math_group(after_open: &str) -> bool {
 }
 
 fn is_math_group(group: &str) -> bool {
-    let atom = group.trim_matches(|ch: char| ch == '(' || ch == ')' || ch.is_whitespace());
-    (atom.len() == 1 && atom.starts_with(|ch: char| ch.is_ascii_alphanumeric()))
-        || dedup::has_implicit_coefficient(atom)
-        || (starts_math_operand(group)
-            && group
-                .chars()
-                .map(dedup::fold_glyph)
-                .any(|ch| "+-*/^=".contains(ch)))
+    let folded: String = group.chars().map(dedup::fold_glyph).collect();
+    let atom = folded.trim_matches(|ch: char| ch == '(' || ch == ')' || ch.is_whitespace());
+    if is_scalar_atom(atom) {
+        return true;
+    }
+    let separator = |ch: char| ch.is_whitespace() || "()+-*/^=.".contains(ch);
+    let mut words = folded.split(separator).filter(|word| !word.is_empty());
+    folded.contains(['+', '-', '*', '/', '^', '=', '('])
+        && words.next().is_some_and(is_math_word)
+        && words.all(is_math_word)
+}
+
+fn is_scalar_atom(word: &str) -> bool {
+    !word.is_empty()
+        && (word.bytes().all(|ch| ch.is_ascii_digit())
+            || dedup::has_implicit_coefficient(word)
+            || matches!(word.as_bytes(), [b'a'..=b'z' | b'A'..=b'Z']))
+}
+
+fn is_math_word(word: &str) -> bool {
+    if is_scalar_atom(word) {
+        return true;
+    }
+    match word.as_bytes() {
+        [b'a'..=b'z' | b'A'..=b'Z', rest @ ..] if rest.iter().all(u8::is_ascii_digit) => true,
+        _ => dedup::is_standard_function(word),
+    }
 }
 
 fn matching_group_end(after_open: &str) -> Option<usize> {
@@ -249,17 +343,6 @@ fn matching_group_end(after_open: &str) -> Option<usize> {
         }
         _ => None,
     })
-}
-
-fn starts_math_operand(group: &str) -> bool {
-    let operand = group.trim_start_matches(|ch: char| {
-        ch.is_whitespace() || matches!(dedup::fold_glyph(ch), '(' | '+' | '-')
-    });
-    if operand.starts_with(|ch: char| ch.is_ascii_digit()) {
-        return true;
-    }
-    let end = operand.trim_start_matches(|ch: char| ch.is_ascii_alphanumeric());
-    operand.len() - end.len() == 1 || end.starts_with('(')
 }
 
 fn ends_with_numeric_factor(before_group: &str) -> bool {
@@ -606,6 +689,64 @@ mod tests {
     }
 
     #[test]
+    fn ordinary_math_formatting_preserves_statement_fingerprints() {
+        for (plain, formatted) in [
+            ("Compute 4*(12).", "Compute 4(12)."),
+            ("Compute 4(4 - 3t)^3.", "Compute 4( **4 - 3t** )^3."),
+            ("Compute 4(4 - 3t)^3.", "Compute 4(*4 - 3t*)^3."),
+            ("Compute 4(4 - 3t)^3.", "Compute **4**(4 - 3t)^3."),
+            ("Compute 4(4 - 3t)^3.", "Compute \u{60}4\u{60}(4 - 3t)^3."),
+            ("Compute 4(4 - 3t)^3.", "Compute **4* (4 - 3t)^3**."),
+            ("Compute 4(sin(x+1)).", "Compute 4(sin (x+1))."),
+            ("Compute f2(x) at 1.", "Compute \u{60}f2\u{60}(x) at 1."),
+        ] {
+            assert_eq!(
+                statement_fingerprint(plain).document,
+                statement_fingerprint(formatted).document,
+                "{plain} vs {formatted}"
+            );
+        }
+    }
+
+    #[test]
+    fn preserves_multiplication_and_identifier_boundaries() {
+        for (explicit, different) in [
+            ("Compute 4 *x + y* (z).", "Compute 4x + y (z)."),
+            ("Compute f2(x) at 1.", "Compute 2(x) at 1."),
+            ("Compute 4*(12).", "Compute 4*(13)."),
+            ("Compute 4(sin(x+1)).", "Compute 4(sin(x)+1)."),
+        ] {
+            assert_ne!(
+                statement_fingerprint(explicit).document,
+                statement_fingerprint(different).document
+            );
+        }
+    }
+
+    #[test]
+    fn parenthetical_prose_can_start_with_a_number_or_single_letter() {
+        for note in [
+            "a note explains the use of 4(4 - 3t)^3",
+            "2 points are awarded for explaining 4(4 - 3t)^3",
+        ] {
+            let plain = format!("The student sets t = 1. {note}.");
+            let grouped = format!("The student sets t = 1 ({note}).");
+            let plain = statement_fingerprint(&plain);
+            let grouped = statement_fingerprint(&grouped);
+            assert_eq!(
+                dedup::math_signature(&plain.document),
+                dedup::math_signature(&grouped.document)
+            );
+            assert_eq!(plain.shingles, grouped.shingles);
+        }
+    }
+
+    #[test]
+    fn a_bracketed_number_at_sentence_end_retains_arithmetic_meaning() {
+        check_frozen_variants("chain", "4(4 - 3t)^3.", &["4(4 - 3t)^3 [2]."], false);
+    }
+
+    #[test]
     fn standalone_citations_match_the_frozen_chain_prompt() {
         check_frozen_variants(
             "chain",
@@ -715,6 +856,13 @@ mod tests {
             &["^{x-1}", "^ {x-1}", "^{{x-1}}"],
             true,
         );
+    }
+
+    #[test]
+    fn standard_function_calls_preserve_argument_scope_and_names() {
+        check_expression_overlap("sin(x+1)^2", "(sin(x+1))^2", true);
+        check_expression_overlap("4(sin(x+1))", "4(sin(x)+1)", false);
+        check_expression_overlap("4(sin(x+1))", "4(cos(x+1))", false);
     }
 
     #[test]
