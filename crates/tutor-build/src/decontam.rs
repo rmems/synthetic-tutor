@@ -152,14 +152,7 @@ impl HeldOutItem {
 /// present. This equates 4(x + 1), 4*(x + 1) and equivalent adjacent
 /// factors without changing digit-suffixed identifiers such as f2(x).
 fn statement_fingerprint(statement: &str) -> dedup::Fingerprint {
-    let grouped: String = statement
-        .chars()
-        .map(|ch| match ch {
-            '[' | '\u{ff08}' | '\u{ff3b}' => '(',
-            ']' | '\u{ff09}' | '\u{ff3d}' => ')',
-            _ => ch,
-        })
-        .collect();
+    let grouped = normalize_group_delimiters(statement);
     let mut canonical = String::with_capacity(grouped.len());
     let mut start = 0;
     for (offset, _) in grouped.match_indices('(') {
@@ -176,6 +169,33 @@ fn statement_fingerprint(statement: &str) -> dedup::Fingerprint {
     }
     canonical.push_str(&grouped[start..]);
     dedup::fingerprint_statement(&canonical)
+}
+
+fn normalize_group_delimiters(statement: &str) -> String {
+    let mut previous = '\0';
+    let mut exponent_braces = 0;
+    statement
+        .chars()
+        .map(|ch| {
+            let delimiter = match ch {
+                '[' | '\u{ff08}' | '\u{ff3b}' => '(',
+                ']' | '\u{ff09}' | '\u{ff3d}' => ')',
+                '{' if previous == '^' || exponent_braces > 0 => {
+                    exponent_braces += 1;
+                    '('
+                }
+                '}' if exponent_braces > 0 => {
+                    exponent_braces -= 1;
+                    ')'
+                }
+                _ => ch,
+            };
+            if !ch.is_whitespace() {
+                previous = ch;
+            }
+            delimiter
+        })
+        .collect()
 }
 
 fn starts_math_group(after_open: &str) -> bool {
@@ -600,6 +620,32 @@ mod tests {
                 Some("heldout_exact_match")
             );
         }
+    }
+
+    #[test]
+    fn braced_exponents_match_the_frozen_power_prompt() {
+        check_frozen_variants(
+            "power-choice",
+            "^(x-1)",
+            &["^{x-1}", "^ {x-1}", "^{{x-1}}"],
+            true,
+        );
+    }
+
+    #[test]
+    fn a_regrouped_sum_matches_the_held_out_statement() {
+        let statement = "Differentiate f(x) = x^3 + x^2 + x at x = 2 and explain each step of your calculation.";
+        let heldout = heldout_with(serde_json::json!({
+            "problem_id": "heldout-sum",
+            "statement": statement,
+        }));
+        let mut row = candidate();
+        row.checked.problem.as_mut().unwrap().statement = statement.replace("x^2 + x", "(x^2 + x)");
+        row.fingerprint = dedup::fingerprint(&dedup::document(&row.checked));
+        assert_eq!(
+            contamination(&row, &heldout).map(|(code, _)| code),
+            Some("heldout_near_match")
+        );
     }
 
     #[test]

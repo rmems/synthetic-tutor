@@ -373,14 +373,17 @@ fn arithmetic_binding(tokens: &[&str], index: usize) -> Option<u8> {
 }
 
 fn group_changes_binding(tokens: &[&str], open: usize, close: usize, binding: u8) -> bool {
-    let left = open
-        .checked_sub(1)
-        .and_then(|i| arithmetic_binding(tokens, i));
+    let left = open.checked_sub(1);
     let right = arithmetic_binding(tokens, close + 1);
-    // Additive and multiplicative operators associate to the left, and
-    // exponentiation associates to the right. Keep same-precedence groups
-    // on the side where dropping them could change the expression.
-    left.is_some_and(|left| left > binding || (left == binding && left <= MULTIPLICATIVE))
+    let left_changes_binding = left
+        .and_then(|i| arithmetic_binding(tokens, i).map(|precedence| (tokens[i], precedence)))
+        .is_some_and(|(operator, precedence)| {
+            precedence > binding || (precedence == binding && matches!(operator, "-" | "/"))
+        });
+    // Power associates to the right, while subtraction and division associate
+    // to the left. Addition and multiplication can absorb a right group at
+    // their own precedence in these scalar expressions.
+    left_changes_binding
         || right.is_some_and(|right| right > binding || (right == binding && right == POWER))
 }
 
