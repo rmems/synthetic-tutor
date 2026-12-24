@@ -312,38 +312,15 @@ impl<'a> MathTokens<'a> {
 fn math_tokens(document: &str) -> Vec<&str> {
     let tokens: Vec<_> = document.split_ascii_whitespace().collect();
     let mut keep = vec![true; tokens.len()];
-    let mut groups = Vec::<(usize, u8)>::new();
+    let mut groups = Vec::new();
     for (index, &token) in tokens.iter().enumerate() {
         match token {
             "(" => {
                 keep[index] = false;
                 groups.push((index, u8::MAX));
             }
-            ")" => {
-                keep[index] = false;
-                if let Some((open, binding)) = groups.pop() {
-                    let grouped = group_changes_binding(&tokens, open, index, binding);
-                    keep[open] = grouped;
-                    keep[index] = grouped;
-                    // A wrapper around a single group inherits its binding
-                    // unless another operator already defines the parent.
-                    if open > 0
-                        && tokens[open - 1] == "("
-                        && tokens.get(index + 1) == Some(&")")
-                        && let Some(parent) = groups.last_mut()
-                    {
-                        // Transfer the check to the outside of the wrapper.
-                        parent.1 = binding;
-                    }
-                }
-            }
-            _ => {
-                if let Some(group) = groups.last_mut()
-                    && let Some(binding) = arithmetic_binding(&tokens, index)
-                {
-                    group.1 = group.1.min(binding);
-                }
-            }
+            ")" => close_group(&tokens, index, &mut groups, &mut keep),
+            _ => record_binding(&tokens, index, groups.last_mut()),
         }
     }
     tokens
@@ -351,6 +328,31 @@ fn math_tokens(document: &str) -> Vec<&str> {
         .zip(keep)
         .filter_map(|(token, keep)| keep.then_some(token))
         .collect()
+}
+
+fn record_binding(tokens: &[&str], index: usize, group: Option<&mut (usize, u8)>) {
+    if let (Some(group), Some(binding)) = (group, arithmetic_binding(tokens, index)) {
+        group.1 = group.1.min(binding);
+    }
+}
+
+fn close_group(tokens: &[&str], close: usize, groups: &mut Vec<(usize, u8)>, keep: &mut [bool]) {
+    keep[close] = false;
+    let Some((open, binding)) = groups.pop() else {
+        return;
+    };
+    let grouped = group_changes_binding(tokens, open, close, binding);
+    keep[open] = grouped;
+    keep[close] = grouped;
+
+    // A wrapper around a single group inherits its binding. The retention
+    // check can then happen at the outermost wrapper.
+    if tokens.get(close + 1) != Some(&")") {
+        return;
+    }
+    if let Some(parent) = groups.last_mut().filter(|parent| parent.0 + 1 == open) {
+        parent.1 = binding;
+    }
 }
 
 const ADDITIVE: u8 = 1;
