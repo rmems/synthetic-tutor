@@ -552,6 +552,7 @@ mod tests {
     fn frozen_secant_distinguishes_notation_from_changed_math() {
         check_frozen_variants("definition-secant", "-29/4", &["(-29)/4", "(-29/4)"], true);
         check_frozen_variants("definition-secant", "-29/4", &["29/4", "-(29/4)^2"], false);
+        check_frozen_variants("definition-secant", "3x^2", &["(3x)^2"], false);
         check_frozen_variants(
             "definition-secant",
             "3x^2 - 2x + 5",
@@ -620,13 +621,24 @@ mod tests {
 
     #[test]
     fn a_regrouped_sum_matches_the_held_out_statement() {
-        let statement = "Differentiate f(x) = x^3 + x^2 + x at x = 2 and explain each step of your calculation.";
+        check_equivalent_expression("x^3 + x^2 + x", "x^3 + (x^2 + x)");
+    }
+
+    #[test]
+    fn a_signed_exponent_matches_the_held_out_statement() {
+        check_equivalent_expression("x^(-2)", "x^-2");
+    }
+
+    fn check_equivalent_expression(original: &str, variant: &str) {
+        let statement = format!(
+            "Differentiate f(x) = {original} at x = 2 and explain each step of your calculation."
+        );
         let heldout = heldout_with(serde_json::json!({
             "problem_id": "heldout-sum",
             "statement": statement,
         }));
         let mut row = candidate();
-        row.checked.problem.as_mut().unwrap().statement = statement.replace("x^2 + x", "(x^2 + x)");
+        row.checked.problem.as_mut().unwrap().statement = statement.replace(original, variant);
         row.fingerprint = dedup::fingerprint(&dedup::document(&row.checked));
         assert_eq!(
             contamination(&row, &heldout).map(|(code, _)| code),

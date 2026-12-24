@@ -331,8 +331,16 @@ fn math_tokens(document: &str) -> Vec<&str> {
 }
 
 fn record_binding(tokens: &[&str], index: usize, group: Option<&mut (usize, u8)>) {
-    if let (Some(group), Some(binding)) = (group, arithmetic_binding(tokens, index)) {
+    if let (Some(group), Some(binding)) = (group, token_binding(tokens, index)) {
         group.1 = group.1.min(binding);
+    }
+}
+
+fn token_binding(tokens: &[&str], index: usize) -> Option<u8> {
+    if has_implicit_coefficient(tokens[index]) {
+        Some(MULTIPLICATIVE)
+    } else {
+        arithmetic_binding(tokens, index)
     }
 }
 
@@ -372,19 +380,31 @@ fn arithmetic_binding(tokens: &[&str], index: usize) -> Option<u8> {
     }
 }
 
+fn has_implicit_coefficient(token: &str) -> bool {
+    let variable = token.trim_start_matches(|ch: char| ch.is_ascii_digit());
+    matches!(variable.as_bytes(), [b'a'..=b'z']) && variable.len() < token.len()
+}
+
 fn group_changes_binding(tokens: &[&str], open: usize, close: usize, binding: u8) -> bool {
     let left = open.checked_sub(1);
     let right = arithmetic_binding(tokens, close + 1);
     let left_changes_binding = left
         .and_then(|i| arithmetic_binding(tokens, i).map(|precedence| (tokens[i], precedence)))
-        .is_some_and(|(operator, precedence)| {
-            precedence > binding || (precedence == binding && matches!(operator, "-" | "/"))
-        });
+        .is_some_and(|(operator, precedence)| binds_before_group(operator, precedence, binding));
     // Power associates to the right, while subtraction and division associate
     // to the left. Addition and multiplication can absorb a right group at
     // their own precedence in these scalar expressions.
     left_changes_binding
         || right.is_some_and(|right| right > binding || (right == binding && right == POWER))
+}
+
+fn binds_before_group(operator: &str, precedence: u8, binding: u8) -> bool {
+    // A sign on the right of a power belongs to its exponent. A sign on
+    // the left still needs grouping to make it part of the base.
+    if (operator, binding) == ("^", UNARY) {
+        return false;
+    }
+    precedence > binding || (precedence == binding && matches!(operator, "-" | "/"))
 }
 
 fn function_name(token: &str) -> bool {
@@ -484,6 +504,7 @@ mod tests {
     fn math_signatures_preserve_arithmetic_binding() {
         for (grouped, ungrouped) in [
             ("(-29)^2", "-29^2"),
+            ("(3x)^2", "3x^2"),
             ("3x^2 - (2x + 5)", "3x^2 - 2x + 5"),
             ("(e^2)^x", "e^2^x"),
             ("-2/(3*y)", "-2/3*y"),
