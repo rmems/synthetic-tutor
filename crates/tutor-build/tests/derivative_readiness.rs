@@ -48,5 +48,15 @@ fn exact_frozen_statement_is_held_out_under_another_problem_id() {
 
 fn load_corpus() -> decontam::HeldOut {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals/heldout");
-    decontam::load(&folder).unwrap()
+    let mut loaded = decontam::load(&folder).unwrap();
+    loaded
+        .items
+        .retain(|item| is_pilot_file(Path::new(&item.origin)));
+    loaded.files.retain(|file| is_pilot_file(file));
+    loaded
+}
+
+fn is_pilot_file(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name == "derivative-readiness-v1.jsonl")
 }
