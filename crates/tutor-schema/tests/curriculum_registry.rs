@@ -265,3 +265,19 @@ fn registry_math_prerequisites_match_coverage_matrix() {
         }
     }
 }
+
+#[test]
+fn registry_preserves_the_published_track_order() {
+    // The v1 math track precedes the five v2 tracks in the #35 roadmap.
+    assert_eq!(
+        fixture().tracks,
+        [
+            "v1.mathematics",
+            "v2.ai_ml_data",
+            "v2.software_engineering",
+            "v2.systems_gpu",
+            "v2.scientific_computing",
+            "v2.platform_extensions",
+        ]
+    );
+}
