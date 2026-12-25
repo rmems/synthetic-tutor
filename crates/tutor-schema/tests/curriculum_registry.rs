@@ -173,7 +173,20 @@ fn registry_links_current_math_evidence_and_keeps_runtime_examples_planned() {
     assert_eq!(math.verifier, "rust.step_replay");
     assert!(matches!(math.objective, Objective::Sft));
     assert!(math.runtime.is_none());
-    assert_eq!(numpy.topic, pytorch.topic);
+    assert_eq!(
+        (numpy.id.as_str(), numpy.topic.as_str()),
+        ("numpy.tensor_shapes", "ml.tensor_shapes")
+    );
+    assert_eq!(
+        (pytorch.id.as_str(), pytorch.topic.as_str()),
+        ("pytorch.tensor_shapes", "ml.tensor_shapes")
+    );
+    assert_eq!(
+        (sql.id.as_str(), sql.topic.as_str()),
+        ("sqlite.joins", "data.sql.joins")
+    );
+    assert_eq!(numpy.framework.as_deref(), Some("numpy"));
+    assert_eq!(pytorch.framework.as_deref(), Some("pytorch"));
     for entry in [numpy, pytorch, sql] {
         assert!(!entry.has_existing_evidence());
         assert!(entry.version.is_none());
