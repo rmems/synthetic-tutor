@@ -21,6 +21,7 @@ body:
         generation is first-party code and needs no third-party terms.
 
         References:
+        - Subject and verifier vocabulary: `curriculum/registry-v1.json` (#54)
         - Curriculum topics: `curriculum/coverage-matrix.md` (#16)
         - Misconception ids: `docs/taxonomy.md` → `schemas/taxonomy.yaml` (#6)
         - Teachers and rights: `docs/rights.md` (#17)
