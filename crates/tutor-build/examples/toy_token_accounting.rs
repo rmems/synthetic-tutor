@@ -114,6 +114,7 @@ struct ProfileReport {
 struct Report {
     schema_version: u32,
     count_source: &'static str,
+    unique_cases: usize,
     profiles: Vec<ProfileReport>,
 }
 
@@ -146,17 +147,17 @@ fn report_objective(
     objective: Objective,
     cases: Vec<Case>,
     profile: &Profile,
-    seen_cases: &mut BTreeSet<String>,
 ) -> io::Result<ObjectiveReport> {
     let mut report = ObjectiveReport {
         rows: Vec::new(),
         unavailable_rows: 0,
         known_totals: None,
     };
+    let mut seen_cases = BTreeSet::new();
     for Case { id, spans } in cases {
         if !seen_cases.insert(id.clone()) {
             return Err(io::Error::other(format!(
-                "duplicate case {id:?} in profile"
+                "duplicate case {id:?} in one objective"
             )));
         }
         let counts = spans
@@ -177,6 +178,7 @@ fn report_fixture(fixture: Vec<FixtureGroup>) -> io::Result<Report> {
     let mut report = Report {
         schema_version: 1,
         count_source: "invented_hand_counts",
+        unique_cases: 0,
         profiles: Vec::new(),
     };
     let mut seen_tokenizers = BTreeSet::new();
@@ -186,11 +188,10 @@ fn report_fixture(fixture: Vec<FixtureGroup>) -> io::Result<Report> {
                 "duplicate tokenizer revision in toy fixture",
             ));
         }
-        let mut seen_cases = BTreeSet::new();
         let objectives = cases
             .into_iter()
             .map(|(objective, cases)| {
-                let report = report_objective(objective, cases, &profile, &mut seen_cases)?;
+                let report = report_objective(objective, cases, &profile)?;
                 Ok((objective, report))
             })
             .collect::<io::Result<_>>()?;
@@ -199,6 +200,13 @@ fn report_fixture(fixture: Vec<FixtureGroup>) -> io::Result<Report> {
             objectives,
         });
     }
+    report.unique_cases = report
+        .profiles
+        .iter()
+        .flat_map(|profile| profile.objectives.values())
+        .flat_map(|objective| objective.rows.iter().map(|row| row.id.as_str()))
+        .collect::<BTreeSet<_>>()
+        .len();
     Ok(report)
 }
 
@@ -218,6 +226,7 @@ mod tests {
     #[test]
     fn hand_counts_reconcile_by_profile_and_objective() {
         let report = report_fixture(serde_json::from_str(FIXTURE).unwrap()).unwrap();
+        assert_eq!(report.unique_cases, 5);
         let a = &report.profiles[0].objectives;
         let b = &report.profiles[1].objectives;
         assert_eq!(
@@ -233,6 +242,7 @@ mod tests {
             })
         );
         let sft = &a[&Objective::Sft];
+        assert_eq!(a[&Objective::Cpt].rows[0].id, sft.rows[0].id);
         assert_eq!(
             sft.known_totals,
             Some(Counts {
