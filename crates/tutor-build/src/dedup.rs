@@ -296,7 +296,6 @@ impl<'a> MathTokens<'a> {
         Self::operator(token)
             || self.function_context(index)
             || call_label(&self.tokens, index)
-            || (token.contains('.') && unsigned_number(token))
             || (token.chars().any(|ch| ch.is_ascii_digit()) && self.digit_context(index))
     }
 
@@ -395,7 +394,7 @@ pub(crate) fn statement_fingerprint(text: &str) -> Fingerprint {
         .filter(|&(index, token)| {
             *token != "*" || !explicit_numeric_group_factor(&tokens, &brackets, index)
         })
-        .map(|(_, token)| *token)
+        .map(|(_, token)| canonical_decimal(token))
         .collect::<Vec<_>>()
         .join(" ");
     let shingles = shingles(&without_groups(&document));
@@ -408,6 +407,14 @@ pub(crate) fn without_groups(document: &str) -> String {
         .filter(|token| !matches!(*token, "(" | ")" | "[" | "]"))
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+fn canonical_decimal(token: &str) -> &str {
+    if token.contains('.') && unsigned_number(token) {
+        // Trim the spelling directly to preserve exact values at any precision.
+        return token.trim_end_matches('0').trim_end_matches('.');
+    }
+    token
 }
 
 fn unsigned_number(token: &str) -> bool {

@@ -304,11 +304,10 @@ fn grouping_review(
 ) -> Option<(&'static str, String)> {
     let candidate = candidate?;
     let projected = dedup::without_groups(&candidate.document);
-    let math = dedup::math_signature(&projected);
     let item = heldout.items.iter().find(|item| {
         item.statement
             .as_ref()
-            .is_some_and(|held| grouping_needs_review(held, candidate, &math))
+            .is_some_and(|held| grouping_needs_review(held, candidate, &projected))
     })?;
     Some((
         "heldout_notation_unverified",
@@ -322,16 +321,22 @@ fn grouping_review(
 fn grouping_needs_review(
     held: &dedup::Fingerprint,
     candidate: &dedup::Fingerprint,
-    projected_math: &[&str],
+    projected_candidate: &str,
 ) -> bool {
     if dedup::jaccard(&held.shingles, &candidate.shingles) < dedup::NEAR_DUPLICATE_THRESHOLD {
         return false;
+    }
+    let projected_held = dedup::without_groups(&held.document);
+    // Identical non-group tokens suffice for a hold. Delimiters themselves
+    // can change which tokens the call heuristic recognizes.
+    if projected_held == projected_candidate && held.document != candidate.document {
+        return true;
     }
     if dedup::call_labels(&held.document) != dedup::call_labels(&candidate.document) {
         return false;
     }
     dedup::math_signature(&held.document) != dedup::math_signature(&candidate.document)
-        && dedup::math_signature(&dedup::without_groups(&held.document)) == projected_math
+        && dedup::math_signature(&projected_held) == dedup::math_signature(projected_candidate)
 }
 
 fn is_jsonl(path: &std::path::Path) -> bool {
@@ -640,6 +645,54 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn equal_decimal_values_match_but_distinct_values_do_not() {
+        let prompt = "Use the derivative definition for x^2 and explain the steps used to evaluate the derivative at x = -1.";
+        for spelling in ["-1.0", "-1.000"] {
+            assert_eq!(
+                compare_statements(prompt, &prompt.replace("-1", spelling)).as_deref(),
+                Some("heldout_exact_match")
+            );
+        }
+        assert_eq!(
+            compare_statements(prompt, &prompt.replace("-1", "-.1")),
+            None
+        );
+        let fractional = prompt.replace("-1", "-0.25");
+        assert_eq!(
+            compare_statements(&fractional, &fractional.replace("0.25", ".2500")).as_deref(),
+            Some("heldout_exact_match")
+        );
+    }
+
+    #[test]
+    fn standalone_precision_instruction_does_not_change_the_problem() {
+        let statement = "Differentiate the polynomial f(x) = x^3 at x = 1. Explain which rule applies and describe how the exponent changes. Show each step of the calculation in order, write the simplified expression, and check the result by explaining how the requested evaluation point enters the calculation.";
+        let edited = format!("{statement} Use 0.01 precision.");
+        assert_eq!(
+            compare_statements(statement, &edited).as_deref(),
+            Some("heldout_near_match")
+        );
+        assert_eq!(
+            compare_statements(statement, &edited.replace("x = 1", "x = .1")),
+            None
+        );
+    }
+
+    #[test]
+    fn delimiter_only_function_edits_require_review() {
+        for (held, candidate) in [("sin(x)", "sin[x]"), ("f(sin(x))", "f((sin(x)))")] {
+            let prompt = format!("Find the derivative of {held}.");
+            let edited = format!("Find the derivative of {candidate}.");
+            assert_eq!(
+                compare_statements(&prompt, &edited).as_deref(),
+                Some("heldout_notation_unverified")
+            );
+            let different = edited.replace("sin", "cos");
+            assert_eq!(compare_statements(&prompt, &different), None);
+        }
     }
 
     #[test]
