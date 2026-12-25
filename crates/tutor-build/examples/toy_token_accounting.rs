@@ -1,0 +1,295 @@
+//! Offline token-accounting example driven by invented span lengths.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
+use std::num::NonZeroU32;
+
+use serde::{Deserialize, Serialize};
+
+const FIXTURE: &str = include_str!("fixtures/toy_token_accounting.json");
+
+#[derive(Deserialize, Serialize)]
+struct Profile {
+    tokenizer: String,
+    revision: String,
+    template: String,
+    special_tokens: Vec<String>,
+    max_length: NonZeroU32,
+    truncation: Truncation,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Truncation {
+    KeepPrefix,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize, Eq, Ord, PartialEq, PartialOrd)]
+#[serde(rename_all = "snake_case")]
+enum Objective {
+    Cpt,
+    Sft,
+}
+
+#[derive(Deserialize)]
+struct FixtureGroup {
+    profile: Profile,
+    cases: BTreeMap<Objective, Vec<Case>>,
+}
+
+#[derive(Deserialize)]
+struct Case {
+    id: String,
+    spans: Option<Vec<Span>>,
+}
+
+#[derive(Deserialize)]
+struct Span {
+    role: Role,
+    tokens: u32,
+}
+
+#[derive(Clone, Copy, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum Role {
+    Template,
+    Document,
+    Student,
+    Tutor,
+}
+
+impl Objective {
+    fn is_target(self, role: Role) -> io::Result<bool> {
+        match (self, role) {
+            (_, Role::Template) | (Self::Sft, Role::Student) => Ok(false),
+            (Self::Cpt, Role::Document) | (Self::Sft, Role::Tutor) => Ok(true),
+            _ => Err(io::Error::other("span role is invalid for the objective")),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize)]
+struct Counts {
+    raw: u64,
+    rendered: u64,
+    retained: u64,
+    truncated: u64,
+    masked: u64,
+    loss_bearing: u64,
+    padding: u64,
+}
+
+impl Counts {
+    fn add(&mut self, row: Self) {
+        self.raw += row.raw;
+        self.rendered += row.rendered;
+        self.retained += row.retained;
+        self.truncated += row.truncated;
+        self.masked += row.masked;
+        self.loss_bearing += row.loss_bearing;
+        self.padding += row.padding;
+    }
+}
+
+#[derive(Serialize)]
+struct RowReport {
+    id: String,
+    counts: Option<Counts>,
+}
+
+#[derive(Serialize)]
+struct ObjectiveReport {
+    rows: Vec<RowReport>,
+    unavailable_rows: usize,
+    known_totals: Option<Counts>,
+}
+
+#[derive(Serialize)]
+struct ProfileReport {
+    profile: Profile,
+    objectives: BTreeMap<Objective, ObjectiveReport>,
+}
+
+#[derive(Serialize)]
+struct Report {
+    schema_version: u32,
+    count_source: &'static str,
+    profiles: Vec<ProfileReport>,
+}
+
+fn count_spans(objective: Objective, spans: &[Span], profile: &Profile) -> io::Result<Counts> {
+    let mut counts = Counts::default();
+    let mut remaining = u64::from(profile.max_length.get());
+    for span in spans {
+        let target = objective.is_target(span.role)?;
+        let tokens = u64::from(span.tokens);
+        let retained = match profile.truncation {
+            Truncation::KeepPrefix => tokens.min(remaining),
+        };
+        remaining -= retained;
+        counts.rendered += tokens;
+        if span.role != Role::Template {
+            counts.raw += tokens;
+        }
+        if target {
+            counts.loss_bearing += retained;
+        }
+    }
+    counts.padding = remaining;
+    counts.retained = u64::from(profile.max_length.get()) - remaining;
+    counts.truncated = counts.rendered - counts.retained;
+    counts.masked = counts.retained - counts.loss_bearing;
+    Ok(counts)
+}
+
+fn report_objective(
+    objective: Objective,
+    cases: Vec<Case>,
+    profile: &Profile,
+    seen_cases: &mut BTreeSet<String>,
+) -> io::Result<ObjectiveReport> {
+    let mut report = ObjectiveReport {
+        rows: Vec::new(),
+        unavailable_rows: 0,
+        known_totals: None,
+    };
+    for Case { id, spans } in cases {
+        if !seen_cases.insert(id.clone()) {
+            return Err(io::Error::other(format!(
+                "duplicate case {id:?} in profile"
+            )));
+        }
+        let counts = spans
+            .as_deref()
+            .map(|spans| count_spans(objective, spans, profile))
+            .transpose()?;
+        if let Some(counts) = counts {
+            report.known_totals.get_or_insert_default().add(counts);
+        } else {
+            report.unavailable_rows += 1;
+        }
+        report.rows.push(RowReport { id, counts });
+    }
+    Ok(report)
+}
+
+fn report_fixture(fixture: Vec<FixtureGroup>) -> io::Result<Report> {
+    let mut report = Report {
+        schema_version: 1,
+        count_source: "invented_hand_counts",
+        profiles: Vec::new(),
+    };
+    let mut seen_tokenizers = BTreeSet::new();
+    for FixtureGroup { profile, cases } in fixture {
+        if !seen_tokenizers.insert((profile.tokenizer.clone(), profile.revision.clone())) {
+            return Err(io::Error::other(
+                "duplicate tokenizer revision in toy fixture",
+            ));
+        }
+        let mut seen_cases = BTreeSet::new();
+        let objectives = cases
+            .into_iter()
+            .map(|(objective, cases)| {
+                let report = report_objective(objective, cases, &profile, &mut seen_cases)?;
+                Ok((objective, report))
+            })
+            .collect::<io::Result<_>>()?;
+        report.profiles.push(ProfileReport {
+            profile,
+            objectives,
+        });
+    }
+    Ok(report)
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let report = report_fixture(serde_json::from_str(FIXTURE)?)?;
+    let mut stdout = io::stdout().lock();
+    serde_json::to_writer_pretty(&mut stdout, &report)?;
+    use std::io::Write as _;
+    writeln!(stdout)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hand_counts_reconcile_by_profile_and_objective() {
+        let report = report_fixture(serde_json::from_str(FIXTURE).unwrap()).unwrap();
+        let a = &report.profiles[0].objectives;
+        let b = &report.profiles[1].objectives;
+        assert_eq!(
+            a[&Objective::Cpt].known_totals,
+            Some(Counts {
+                raw: 13,
+                rendered: 17,
+                retained: 14,
+                truncated: 3,
+                masked: 3,
+                loss_bearing: 11,
+                padding: 2,
+            })
+        );
+        let sft = &a[&Objective::Sft];
+        assert_eq!(
+            sft.known_totals,
+            Some(Counts {
+                raw: 20,
+                rendered: 25,
+                retained: 21,
+                truncated: 4,
+                masked: 16,
+                loss_bearing: 5,
+                padding: 3,
+            })
+        );
+        assert_eq!(sft.unavailable_rows, 1);
+        assert_eq!(sft.rows[3].counts, None);
+        let empty_target = sft.rows[1].counts.unwrap();
+        assert_eq!(empty_target.loss_bearing, 0);
+        assert_eq!(empty_target.masked, 8);
+        assert_eq!(empty_target.truncated, 3);
+        assert!(!b.contains_key(&Objective::Cpt));
+        assert_eq!(
+            b[&Objective::Sft].known_totals,
+            Some(Counts {
+                raw: 5,
+                rendered: 6,
+                retained: 6,
+                truncated: 0,
+                masked: 3,
+                loss_bearing: 3,
+                padding: 0,
+            })
+        );
+    }
+
+    #[test]
+    fn unavailable_only_counts_are_not_reported_as_zero() {
+        let mut groups: Vec<FixtureGroup> = serde_json::from_str(FIXTURE).unwrap();
+        groups[0]
+            .cases
+            .get_mut(&Objective::Sft)
+            .unwrap()
+            .retain(|case| case.spans.is_none());
+        let report = report_fixture(groups).unwrap();
+        let sft = &report.profiles[0].objectives[&Objective::Sft];
+        assert_eq!(sft.unavailable_rows, 1);
+        assert_eq!(sft.known_totals, None);
+    }
+
+    #[test]
+    fn duplicate_cases_and_invalid_objective_roles_are_rejected() {
+        let mut groups: Vec<FixtureGroup> = serde_json::from_str(FIXTURE).unwrap();
+        let cases = groups[0].cases.get_mut(&Objective::Sft).unwrap();
+        cases[1].id = cases[0].id.clone();
+        assert!(report_fixture(groups).is_err());
+
+        let mut groups: Vec<FixtureGroup> = serde_json::from_str(FIXTURE).unwrap();
+        let cases = groups[0].cases.get_mut(&Objective::Sft).unwrap();
+        cases[0].spans.as_mut().unwrap()[0].role = Role::Document;
+        assert!(report_fixture(groups).is_err());
+    }
+}
