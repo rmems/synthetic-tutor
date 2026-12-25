@@ -21,5 +21,9 @@ tutor-schema.workspace = true
 name = "tutor-build"
 path = "src/bin/tutor-build.rs"
 
+[[example]]
+name = "toy_token_accounting"
+test = true
+
 [lints]
 workspace = true
