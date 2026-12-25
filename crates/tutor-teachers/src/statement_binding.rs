@@ -6,7 +6,8 @@ use tutor_schema::{GeneratorLanguage, Parameters, Problem};
 /// Result of comparing a displayed statement to a specific task-pack problem.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StatementBinding {
-    /// The supported statement renders the verified parameters and point.
+    /// The statement renders the verified parameters and point, the answer
+    /// agrees, and arithmetic replay passes. This does not certify a derivation.
     Bound,
     /// The supported statement requests a numerically different point.
     DifferentPoint,
@@ -17,7 +18,8 @@ pub enum StatementBinding {
 /// Check a statement against the problem embedded in a known local task pack.
 ///
 /// This independently replays the stored answer and steps for the supported
-/// Julia-origin v1 families. Only the evaluation token may use a different
+/// Julia-origin v1 families. Replay checks arithmetic and answer agreement
+/// without proving the steps derive the answer. Only the evaluation token may use a different
 /// decimal spelling. The original task-pack byte identity is a separate check.
 pub fn audit_pilot_statement(
     problem: &Problem,

@@ -129,3 +129,21 @@ fn a_verification_stamp_cannot_cover_changed_math_or_display() {
         StatementBinding::Unverified
     );
 }
+
+#[test]
+fn binding_does_not_certify_a_complete_derivation() {
+    let mut problem = chain();
+    // For h(x) = (x + 3)^2, both h(-1) and h'(-1) are 4. These steps
+    // compute h(-1) and never use p'(x) to derive the requested value.
+    problem.steps = serde_json::from_value(json!([
+        {"kind":"evaluate_polynomial","coefficients":[3,1],"point":-1,"value":2},
+        {"kind":"differentiate_polynomial","input":[0,0,1],"output":[0,2]},
+        {"kind":"evaluate_polynomial","coefficients":[0,0,1],"point":2,"value":4}
+    ]))
+    .unwrap();
+
+    assert_eq!(
+        audit_pilot_statement(&problem, &problem.problem_id, CHAIN),
+        StatementBinding::Bound
+    );
+}
