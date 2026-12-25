@@ -190,6 +190,15 @@ fn registry_links_current_math_evidence_and_keeps_runtime_examples_planned() {
     );
     assert_eq!(numpy.framework.as_deref(), Some("numpy"));
     assert_eq!(pytorch.framework.as_deref(), Some("pytorch"));
+    assert_eq!(math.language, "math");
+    assert_eq!(math.framework, None);
+    for python in [numpy, pytorch] {
+        assert_eq!(python.language, "python");
+        assert_eq!(python.runtime.as_deref(), Some("cpython"));
+    }
+    assert_eq!(sql.language, "sql");
+    assert_eq!(sql.runtime.as_deref(), Some("sqlite"));
+    assert_eq!(sql.framework, None);
     for entry in [numpy, pytorch, sql] {
         assert!(!entry.has_existing_evidence());
         assert!(entry.version.is_none());
