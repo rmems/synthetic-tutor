@@ -1,0 +1,95 @@
+{
+  "schema_version": 1,
+  "tracks": [
+    "v1.mathematics",
+    "v2.ai_ml_data",
+    "v2.software_engineering",
+    "v2.systems_gpu",
+    "v2.scientific_computing",
+    "v2.platform_extensions"
+  ],
+  "topics": [
+    {
+      "id": "calculus.derivatives.power_rule",
+      "aliases": [],
+      "track": "v1.mathematics",
+      "prerequisites": []
+    },
+    {
+      "id": "calculus.derivatives.product_rule",
+      "aliases": [
+        "derivative-product-rule"
+      ],
+      "track": "v1.mathematics",
+      "prerequisites": [
+        "calculus.derivatives.power_rule"
+      ]
+    },
+    {
+      "id": "ml.tensor_shapes",
+      "aliases": [
+        "tensor-shapes"
+      ],
+      "track": "v2.ai_ml_data",
+      "prerequisites": []
+    },
+    {
+      "id": "data.sql.joins",
+      "aliases": [
+        "sql-joins"
+      ],
+      "track": "v2.ai_ml_data",
+      "prerequisites": []
+    }
+  ],
+  "implementations": [
+    {
+      "id": "math.product_rule",
+      "topic": "calculus.derivatives.product_rule",
+      "language": "math",
+      "framework": null,
+      "version": null,
+      "runtime": null,
+      "verifier": "rust.step_replay",
+      "objective": "sft",
+      "status": "existing",
+      "evidence": "docs/derivative-pilot-readiness.md"
+    },
+    {
+      "id": "numpy.tensor_shapes",
+      "topic": "ml.tensor_shapes",
+      "language": "python",
+      "framework": "numpy",
+      "version": null,
+      "runtime": "cpython",
+      "verifier": "planned.array_shape_reference",
+      "objective": "sft",
+      "status": "planned",
+      "evidence": null
+    },
+    {
+      "id": "pytorch.tensor_shapes",
+      "topic": "ml.tensor_shapes",
+      "language": "python",
+      "framework": "pytorch",
+      "version": null,
+      "runtime": "cpython",
+      "verifier": "planned.tensor_shape_reference",
+      "objective": "sft",
+      "status": "planned",
+      "evidence": null
+    },
+    {
+      "id": "sqlite.joins",
+      "topic": "data.sql.joins",
+      "language": "sql",
+      "framework": null,
+      "version": null,
+      "runtime": "sqlite",
+      "verifier": "planned.expected_rows",
+      "objective": "sft",
+      "status": "planned",
+      "evidence": null
+    }
+  ]
+}
