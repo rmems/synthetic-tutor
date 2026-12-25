@@ -167,7 +167,9 @@ fn registry_links_current_math_evidence_and_keeps_runtime_examples_planned() {
         panic!("expected the four seed implementations");
     };
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    assert!(root.join(math.evidence.as_ref().unwrap()).is_file());
+    let evidence = "docs/derivative-pilot-readiness.md";
+    assert_eq!(math.evidence.as_deref(), Some(evidence));
+    assert!(root.join(evidence).is_file());
     assert!(math.has_existing_evidence());
     assert_eq!(math.topic, "calculus.derivatives.product_rule");
     assert_eq!(math.verifier, "rust.step_replay");
