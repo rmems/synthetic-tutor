@@ -115,7 +115,7 @@ fn parse_record(file: &std::path::Path, chunk: &Chunk<'_>) -> Result<HeldOutItem
     let has_statement_text = item
         .statement
         .as_ref()
-        .is_some_and(|statement| !statement.document.trim().is_empty());
+        .is_some_and(|statement| !dedup::without_groups(&statement.document).is_empty());
     if metadata_only_record(&item, has_statement_text, words) {
         return Err(BuildError::heldout(
             file,
@@ -230,9 +230,19 @@ fn contamination(row: &dedup::Fingerprinted, heldout: &HeldOut) -> Option<(&'sta
         .problem
         .as_ref()
         .map(|problem| dedup::statement_fingerprint(&problem.statement));
+    exact_text_match(row, heldout, statement.as_ref())
+        .or_else(|| near_text_match(row, heldout, statement.as_ref()))
+        .or_else(|| grouping_review(heldout, statement.as_ref()))
+}
+
+fn exact_text_match(
+    row: &dedup::Fingerprinted,
+    heldout: &HeldOut,
+    statement: Option<&dedup::Fingerprint>,
+) -> Option<(&'static str, String)> {
     if let Some(item) = heldout.items.iter().find(|item| {
         item.fingerprint.document == row.fingerprint.document
-            && !poses_different_math(item, statement.as_ref())
+            && !poses_different_math(item, statement)
     }) {
         return Some((
             "heldout_exact_match",
@@ -240,7 +250,7 @@ fn contamination(row: &dedup::Fingerprinted, heldout: &HeldOut) -> Option<(&'sta
         ));
     }
     // A held-out statement can match even if the problem ID and dialogue differ.
-    if let Some(fingerprint) = &statement
+    if let Some(fingerprint) = statement
         && let Some(item) = heldout.items.iter().find(|item| {
             item.statement
                 .as_ref()
@@ -252,23 +262,22 @@ fn contamination(row: &dedup::Fingerprinted, heldout: &HeldOut) -> Option<(&'sta
             format!("problem statement matches {}", item.origin),
         ));
     }
-    if let Some(item) = ambiguous_grouping(heldout, statement.as_ref()) {
-        return Some((
-            "heldout_notation_unverified",
-            format!(
-                "statement differs only in group delimiters from {}",
-                item.origin
-            ),
-        ));
-    }
+    None
+}
+
+fn near_text_match(
+    row: &dedup::Fingerprinted,
+    heldout: &HeldOut,
+    statement: Option<&dedup::Fingerprint>,
+) -> Option<(&'static str, String)> {
     heldout
         .items
         .iter()
-        .filter(|item| !poses_different_math(item, statement.as_ref()))
+        .filter(|item| !poses_different_math(item, statement))
         .map(|item| {
             let mut similarity =
                 dedup::jaccard(&item.fingerprint.shingles, &row.fingerprint.shingles);
-            if let (Some(held), Some(candidate)) = (&item.statement, &statement) {
+            if let (Some(held), Some(candidate)) = (&item.statement, statement) {
                 similarity = similarity.max(dedup::jaccard(&held.shingles, &candidate.shingles));
             }
             (item, similarity)
@@ -287,19 +296,39 @@ fn contamination(row: &dedup::Fingerprinted, heldout: &HeldOut) -> Option<(&'sta
         })
 }
 
-// A delimiter-only change may be harmless formatting or may change the
-// expression. Keep it out of exports pending review, without asserting a match.
-fn ambiguous_grouping<'a>(
-    heldout: &'a HeldOut,
+// A grouping change may be formatting or may change the expression. Check
+// for near copies with the same remaining math without asserting equivalence.
+fn grouping_review(
+    heldout: &HeldOut,
     candidate: Option<&dedup::Fingerprint>,
-) -> Option<&'a HeldOutItem> {
+) -> Option<(&'static str, String)> {
     let candidate = candidate?;
-    let text = dedup::without_groups(&candidate.document);
-    heldout.items.iter().find(|item| {
-        item.statement.as_ref().is_some_and(|held| {
-            held.document != candidate.document && dedup::without_groups(&held.document) == text
-        })
-    })
+    let projected = dedup::without_groups(&candidate.document);
+    let math = dedup::math_signature(&projected);
+    let item = heldout.items.iter().find(|item| {
+        item.statement
+            .as_ref()
+            .is_some_and(|held| grouping_needs_review(held, candidate, &math))
+    })?;
+    Some((
+        "heldout_notation_unverified",
+        format!(
+            "similar statement with different grouping from {}",
+            item.origin
+        ),
+    ))
+}
+
+fn grouping_needs_review(
+    held: &dedup::Fingerprint,
+    candidate: &dedup::Fingerprint,
+    projected_math: &[&str],
+) -> bool {
+    if dedup::jaccard(&held.shingles, &candidate.shingles) < dedup::NEAR_DUPLICATE_THRESHOLD {
+        return false;
+    }
+    dedup::math_signature(&held.document) != dedup::math_signature(&candidate.document)
+        && dedup::math_signature(&dedup::without_groups(&held.document)) == projected_math
 }
 
 fn is_jsonl(path: &std::path::Path) -> bool {
@@ -505,6 +534,39 @@ mod tests {
                 Some("heldout_notation_unverified")
             );
         }
+    }
+
+    #[test]
+    fn grouping_and_prose_edits_still_require_review() {
+        let prompt = "Differentiate f(x) = x^3 at x = 1, explain the rule that applies, and show the steps you used to obtain the simplified result.";
+        let redundant = prompt
+            .replace("x^3", "(x^3)")
+            .replace("simplified result", "simplified answer");
+        assert_eq!(
+            compare_statements(prompt, &redundant).as_deref(),
+            Some("heldout_notation_unverified")
+        );
+        let distinct = redundant.replace("x = 1", "x = 2");
+        assert_eq!(compare_statements(prompt, &distinct), None);
+    }
+
+    #[test]
+    fn numeric_square_bracket_factors_match_in_both_spellings() {
+        let prompt = "Differentiate the function r(x) = 4[x + 1]^3, then explain how its coefficient affects the derivative.";
+        let explicit = prompt.replace("4[", "4 * [");
+        assert_eq!(
+            compare_statements(prompt, &explicit).as_deref(),
+            Some("heldout_exact_match")
+        );
+    }
+
+    #[test]
+    fn group_delimiters_alone_are_not_a_usable_held_out_statement() {
+        let chunk = Chunk {
+            location: String::new(),
+            text: r#"{"statement":"() []"}"#,
+        };
+        assert!(parse_record(std::path::Path::new("empty-statement.json"), &chunk).is_err());
     }
 
     #[test]
