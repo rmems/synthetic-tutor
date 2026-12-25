@@ -336,7 +336,11 @@ impl<'a> MathTokens<'a> {
     }
 
     fn evaluation_target(&self, index: usize) -> bool {
-        matches!(&self.tokens[..index], [.., "at"] | [.., "at", "+" | "-"])
+        let context = match &self.tokens[..index] {
+            [context @ .., "+" | "-"] => context,
+            context => context,
+        };
+        matches!(context, [.., "at"] | [.., "at", "the", "point"])
     }
 
     fn operator(token: &str) -> bool {
@@ -348,14 +352,19 @@ impl<'a> MathTokens<'a> {
 
 fn call_label(tokens: &[&str], index: usize) -> bool {
     let label = tokens[index];
-    let is_function = function_name(label)
-        || matches!(label, "sin" | "cos" | "tan" | "ln" | "log" | "sqrt" | "exp");
+    let is_function = function_name(label) || standard_function(label);
     if !is_function || tokens.get(index + 1) != Some(&"(") {
         return false;
     }
-    tokens
-        .get(index + 2)
-        .is_some_and(|argument| starts_scalar_argument(argument))
+    match tokens.get(index + 2..) {
+        Some([name, "(", ..]) if standard_function(name) => true,
+        Some([argument, ..]) => starts_scalar_argument(argument),
+        _ => false,
+    }
+}
+
+fn standard_function(token: &str) -> bool {
+    matches!(token, "sin" | "cos" | "tan" | "ln" | "log" | "sqrt" | "exp")
 }
 
 fn starts_scalar_argument(token: &str) -> bool {
@@ -397,16 +406,33 @@ pub(crate) fn statement_fingerprint(text: &str) -> Fingerprint {
         .map(|(_, token)| canonical_decimal(token))
         .collect::<Vec<_>>()
         .join(" ");
-    let shingles = shingles(&without_groups(&document));
+    let shingles = shingles(&grouping_projection(&document));
     Fingerprint { document, shingles }
 }
 
-pub(crate) fn without_groups(document: &str) -> String {
-    document
-        .split_ascii_whitespace()
-        .filter(|token| !matches!(*token, "(" | ")" | "[" | "]"))
+/// Remove group delimiters for similarity checks. Recover the product marker
+/// for a numeric coefficient followed by exactly one round-grouped variable.
+/// Compound groups can change multiplication scope and keep their distinction.
+pub(crate) fn grouping_projection(document: &str) -> String {
+    let tokens: Vec<_> = document.split_ascii_whitespace().collect();
+    tokens
+        .iter()
+        .enumerate()
+        .filter_map(|(index, &token)| match token {
+            "(" if grouped_variable_factor(&tokens, index) => Some("*"),
+            "(" | ")" | "[" | "]" => None,
+            _ => Some(token),
+        })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+fn grouped_variable_factor(tokens: &[&str], open: usize) -> bool {
+    let Some(coefficient) = open.checked_sub(1) else {
+        return false;
+    };
+    matches!(tokens.get(open + 1..), Some([variable, ")", ..]) if function_name(variable))
+        && numeric_coefficient(tokens, coefficient)
 }
 
 fn canonical_decimal(token: &str) -> &str {
@@ -430,15 +456,16 @@ fn explicit_numeric_group_factor(tokens: &[&str], brackets: &[bool], star: usize
         return false;
     };
     let group = tokens.get(star + 1) == Some(&"(") || brackets.get(star + 1) == Some(&true);
-    if !unsigned_number(tokens[number]) || !group {
-        return false;
-    }
-    // Leave power and division contexts unverified. Never remove a star
-    // following an identifier, which could turn a product into a call.
-    let before_number = &tokens[number.saturating_sub(2)..number];
-    !before_number
-        .iter()
-        .any(|token| matches!(*token, "/" | "^"))
+    group && numeric_coefficient(tokens, number)
+}
+
+fn numeric_coefficient(tokens: &[&str], index: usize) -> bool {
+    // Exclude identifiers and leave power and division contexts unverified.
+    let before_number = &tokens[index.saturating_sub(2)..index];
+    unsigned_number(tokens[index])
+        && !before_number
+            .iter()
+            .any(|token| matches!(*token, "/" | "^"))
 }
 
 /// Locate square groups containing arithmetic in one pass. A lone bracketed

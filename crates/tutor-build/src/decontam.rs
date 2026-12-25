@@ -115,7 +115,7 @@ fn parse_record(file: &std::path::Path, chunk: &Chunk<'_>) -> Result<HeldOutItem
     let has_statement_text = item
         .statement
         .as_ref()
-        .is_some_and(|statement| !dedup::without_groups(&statement.document).is_empty());
+        .is_some_and(|statement| !dedup::grouping_projection(&statement.document).is_empty());
     if metadata_only_record(&item, has_statement_text, words) {
         return Err(BuildError::heldout(
             file,
@@ -303,7 +303,7 @@ fn grouping_review(
     candidate: Option<&dedup::Fingerprint>,
 ) -> Option<(&'static str, String)> {
     let candidate = candidate?;
-    let projected = dedup::without_groups(&candidate.document);
+    let projected = dedup::grouping_projection(&candidate.document);
     let item = heldout.items.iter().find(|item| {
         item.statement
             .as_ref()
@@ -326,7 +326,7 @@ fn grouping_needs_review(
     if dedup::jaccard(&held.shingles, &candidate.shingles) < dedup::NEAR_DUPLICATE_THRESHOLD {
         return false;
     }
-    let projected_held = dedup::without_groups(&held.document);
+    let projected_held = dedup::grouping_projection(&held.document);
     // Identical non-group tokens suffice for a hold. Delimiters themselves
     // can change which tokens the call heuristic recognizes.
     if projected_held == projected_candidate && held.document != candidate.document {
@@ -693,6 +693,57 @@ mod tests {
             let different = edited.replace("sin", "cos");
             assert_eq!(compare_statements(&prompt, &different), None);
         }
+    }
+
+    #[test]
+    fn a_single_grouped_variable_product_is_held_for_review() {
+        let plain = "Find the derivative of 4*x.";
+        for grouped in [
+            "Find the derivative of 4*(x).",
+            "Find the derivative of 4(x).",
+        ] {
+            assert_eq!(
+                compare_statements(plain, grouped).as_deref(),
+                Some("heldout_notation_unverified"),
+                "{grouped}"
+            );
+        }
+    }
+
+    #[test]
+    fn nested_calls_with_a_small_prose_edit_are_held_for_review() {
+        let held = "Differentiate f(sin(x)) and explain where the chain rule applies. Show every intermediate step in order, simplify the derivative, and review the final result carefully. Identify the inner and outer functions, then describe how their individual derivatives contribute to the final calculation before writing your explanation.";
+        let edited = held
+            .replace("f(sin(x))", "f((sin(x)))")
+            .replace("final result", "final answer");
+        assert_eq!(
+            compare_statements(held, &edited).as_deref(),
+            Some("heldout_notation_unverified")
+        );
+        assert_eq!(
+            compare_statements(held, &edited.replace("f((", "g((")),
+            None
+        );
+    }
+
+    #[test]
+    fn evaluation_at_the_point_retains_the_value() {
+        let held = "Differentiate f(x) = x^3 at the point 0.1 and explain where the power rule applies. Show every intermediate step in order, simplify the derivative, and review the final result carefully. Describe the role of the exponent and the coefficient in each line, then explain how to use the same reasoning at a new evaluation point.";
+        for changed in ["0.2", "-0.1"] {
+            assert_eq!(
+                compare_statements(held, &held.replace("0.1", changed)),
+                None
+            );
+        }
+        assert_eq!(
+            compare_statements(held, &held.replace("0.1", ".10")).as_deref(),
+            Some("heldout_exact_match")
+        );
+        let negative = held.replace("0.1", "-0.1");
+        assert_eq!(
+            compare_statements(&negative, &negative.replace("-0.1", "-0.2")),
+            None
+        );
     }
 
     #[test]
