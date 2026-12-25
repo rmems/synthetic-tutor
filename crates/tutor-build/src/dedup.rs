@@ -295,11 +295,13 @@ impl<'a> MathTokens<'a> {
         let token = self.token(index);
         Self::operator(token)
             || self.function_context(index)
+            || call_label(&self.tokens, index)
+            || (token.contains('.') && unsigned_number(token))
             || (token.chars().any(|ch| ch.is_ascii_digit()) && self.digit_context(index))
     }
 
     fn digit_context(&self, index: usize) -> bool {
-        self.near_operator(index) || self.near_function(index) || self.after_function_at(index)
+        self.near_operator(index) || self.near_function(index) || self.evaluation_target(index)
     }
 
     fn function_context(&self, index: usize) -> bool {
@@ -334,8 +336,8 @@ impl<'a> MathTokens<'a> {
             .is_some_and(|t| function_name(t))
     }
 
-    fn after_function_at(&self, index: usize) -> bool {
-        index >= 2 && self.tokens[index - 1] == "at" && function_name(self.tokens[index - 2])
+    fn evaluation_target(&self, index: usize) -> bool {
+        matches!(&self.tokens[..index], [.., "at"] | [.., "at", "+" | "-"])
     }
 
     fn operator(token: &str) -> bool {
@@ -343,6 +345,32 @@ impl<'a> MathTokens<'a> {
             .chars()
             .all(|ch| MATH_OPERATORS.contains(&ch) || matches!(ch, '(' | ')' | '[' | ']'))
     }
+}
+
+fn call_label(tokens: &[&str], index: usize) -> bool {
+    let label = tokens[index];
+    let is_function = function_name(label)
+        || matches!(label, "sin" | "cos" | "tan" | "ln" | "log" | "sqrt" | "exp");
+    if !is_function || tokens.get(index + 1) != Some(&"(") {
+        return false;
+    }
+    tokens
+        .get(index + 2)
+        .is_some_and(|argument| starts_scalar_argument(argument))
+}
+
+fn starts_scalar_argument(token: &str) -> bool {
+    function_name(token) || unsigned_number(token) || matches!(token, "(" | "+" | "-")
+}
+
+pub(crate) fn call_labels(document: &str) -> Vec<&str> {
+    let tokens: Vec<_> = document.split_ascii_whitespace().collect();
+    tokens
+        .iter()
+        .enumerate()
+        .filter(|&(index, _)| call_label(&tokens, index))
+        .map(|(_, &token)| token)
+        .collect()
 }
 
 fn function_name(token: &str) -> bool {
@@ -360,10 +388,13 @@ pub fn fingerprint(text: &str) -> Fingerprint {
 pub(crate) fn statement_fingerprint(text: &str) -> Fingerprint {
     let normalized = normalize_text(text, true);
     let tokens: Vec<_> = normalized.split_ascii_whitespace().collect();
+    let brackets = arithmetic_brackets(&tokens);
     let document = tokens
         .iter()
         .enumerate()
-        .filter(|&(index, token)| *token != "*" || !explicit_numeric_group_factor(&tokens, index))
+        .filter(|&(index, token)| {
+            *token != "*" || !explicit_numeric_group_factor(&tokens, &brackets, index)
+        })
         .map(|(_, token)| *token)
         .collect::<Vec<_>>()
         .join(" ");
@@ -387,11 +418,12 @@ fn unsigned_number(token: &str) -> bool {
     }
 }
 
-fn explicit_numeric_group_factor(tokens: &[&str], star: usize) -> bool {
+fn explicit_numeric_group_factor(tokens: &[&str], brackets: &[bool], star: usize) -> bool {
     let Some(number) = star.checked_sub(1) else {
         return false;
     };
-    if !unsigned_number(tokens[number]) || !starts_factor_group(&tokens[star + 1..]) {
+    let group = tokens.get(star + 1) == Some(&"(") || brackets.get(star + 1) == Some(&true);
+    if !unsigned_number(tokens[number]) || !group {
         return false;
     }
     // Leave power and division contexts unverified. Never remove a star
@@ -402,13 +434,46 @@ fn explicit_numeric_group_factor(tokens: &[&str], star: usize) -> bool {
         .any(|token| matches!(*token, "/" | "^"))
 }
 
-fn starts_factor_group(after_star: &[&str]) -> bool {
-    match after_star {
-        ["(", ..] => true,
-        // A lone bracketed number could be a citation. Recognize only a
-        // group with an arithmetic operator immediately after its first term.
-        ["[", _, "+" | "-" | "*" | "/" | "^", ..] => true,
-        _ => false,
+/// Locate square groups containing arithmetic in one pass. A lone bracketed
+/// number may be a citation, so its delimiter does not qualify as a factor.
+fn arithmetic_brackets(tokens: &[&str]) -> Vec<bool> {
+    let mut starts = vec![false; tokens.len()];
+    let mut groups = Vec::new();
+    let mut operators = 0;
+    for (index, &token) in tokens.iter().enumerate() {
+        match token {
+            "[" | "(" => groups.push(OpenGroup {
+                token,
+                index,
+                operators,
+            }),
+            "]" | ")" => close_group(&mut groups, token, operators, &mut starts),
+            "+" | "-" | "*" | "/" | "^" => operators += 1,
+            _ => {}
+        }
+    }
+    starts
+}
+
+struct OpenGroup<'a> {
+    token: &'a str,
+    index: usize,
+    operators: usize,
+}
+
+fn close_group(
+    groups: &mut Vec<OpenGroup<'_>>,
+    closer: &str,
+    operators: usize,
+    starts: &mut [bool],
+) {
+    let Some(group) = groups.pop() else {
+        return;
+    };
+    match (group.token, closer) {
+        ("[", "]") => starts[group.index] = operators > group.operators,
+        ("(", ")") => {}
+        _ => groups.clear(),
     }
 }
 

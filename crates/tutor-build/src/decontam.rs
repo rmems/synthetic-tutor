@@ -327,6 +327,9 @@ fn grouping_needs_review(
     if dedup::jaccard(&held.shingles, &candidate.shingles) < dedup::NEAR_DUPLICATE_THRESHOLD {
         return false;
     }
+    if dedup::call_labels(&held.document) != dedup::call_labels(&candidate.document) {
+        return false;
+    }
     dedup::math_signature(&held.document) != dedup::math_signature(&candidate.document)
         && dedup::math_signature(&dedup::without_groups(&held.document)) == projected_math
 }
@@ -567,6 +570,83 @@ mod tests {
             text: r#"{"statement":"() []"}"#,
         };
         assert!(parse_record(std::path::Path::new("empty-statement.json"), &chunk).is_err());
+    }
+
+    #[test]
+    fn prose_evaluation_points_and_function_names_distinguish_problems() {
+        let prompt = "Use the derivative definition to find f(2) for the named function and explain how to evaluate the resulting derivative at 1 with the steps in order.";
+        assert_eq!(
+            compare_statements(prompt, &prompt.replace("at 1", "at .1")),
+            None
+        );
+        assert_eq!(
+            compare_statements(prompt, &prompt.replace("f(2)", "g(2)")),
+            None
+        );
+        assert_eq!(
+            compare_statements(prompt, &prompt.replace("at 1", "at -1")),
+            None
+        );
+        assert_eq!(
+            compare_statements(
+                &prompt.replace("at 1", "at .1"),
+                &prompt.replace("at 1", "at 0.1")
+            )
+            .as_deref(),
+            Some("heldout_exact_match")
+        );
+    }
+
+    #[test]
+    fn prose_parentheses_receive_review_when_other_math_agrees() {
+        let prompt = "Differentiate f(x) = x^3 at x = 1 and explain which factor was missed. Then write the simplified result and explain each step in order. Show how the power rule applies and identify where the requested evaluation point enters the calculation.";
+        let edited = prompt.replace("explain which", "explain (briefly) which");
+        assert_eq!(
+            compare_statements(prompt, &edited).as_deref(),
+            Some("heldout_notation_unverified")
+        );
+        assert_eq!(
+            compare_statements(prompt, &edited.replace("at x = 1", "at x = .1")),
+            None
+        );
+    }
+
+    #[test]
+    fn nested_bracketed_products_match_without_treating_citations_as_factors() {
+        for factor in ["[sin(x) + 1]^3", "[(x+1)^2]", "[-x + 2]"] {
+            let held = format!("Find the derivative of 4{factor}.");
+            let explicit = format!("Find the derivative of 4 * {factor}.");
+            assert_eq!(
+                compare_statements(&held, &explicit).as_deref(),
+                Some("heldout_exact_match")
+            );
+        }
+        assert_eq!(
+            compare_statements(
+                "Find the derivative of 4 * (sin(x) + 1)^3.",
+                "Find the derivative of 4 * [sin(x) + 1]^3."
+            )
+            .as_deref(),
+            Some("heldout_notation_unverified")
+        );
+        assert_eq!(
+            compare_statements("Find f(4) [1].", "Find f(4) * [1]."),
+            None
+        );
+        assert_eq!(
+            compare_statements(
+                "Find the derivative of 4[1].",
+                "Find the derivative of 4 * [1]."
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn an_explicit_product_with_a_changed_scope_is_distinct() {
+        let held = "Differentiate 4*(x+1) and explain which part of the expression is multiplied by the constant coefficient.";
+        let different = held.replace("4*(x+1)", "4*x+1");
+        assert_eq!(compare_statements(held, &different), None);
     }
 
     #[test]
