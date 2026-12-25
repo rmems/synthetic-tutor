@@ -79,45 +79,53 @@ fn validate(registry: &Registry) -> Result<(), &'static str> {
     if registry.schema_version != 1 || tracks.len() != registry.tracks.len() {
         return Err("invalid version or repeated track");
     }
-    let topics: BTreeSet<_> = registry.topics.iter().map(|topic| &topic.id).collect();
-    if tracks.iter().chain(&topics).any(|id| !stable_id(id))
-        || registry
-            .implementations
-            .iter()
-            .any(|entry| !stable_id(&entry.id))
-    {
+    if tracks.iter().any(|id| !stable_id(id)) {
         return Err("invalid stable id");
     }
-    let names: BTreeSet<_> = registry
+    validate_names(registry)?;
+    let topics: BTreeSet<_> = registry.topics.iter().map(|topic| &topic.id).collect();
+    if registry.topics.iter().any(|topic| {
+        !tracks.contains(&topic.track) || topic.prerequisites.iter().any(|id| !topics.contains(id))
+    }) {
+        return Err("unknown track or prerequisite");
+    }
+    validate_prerequisites(&registry.topics)?;
+    validate_implementations(&registry.implementations, &topics)
+}
+
+fn validate_names(registry: &Registry) -> Result<(), &'static str> {
+    let names = registry
         .topics
         .iter()
         .flat_map(|topic| std::iter::once(&topic.id).chain(topic.aliases.iter()))
-        .chain(registry.implementations.iter().map(|entry| &entry.id))
-        .collect();
-    let expected_names = registry
-        .topics
+        .chain(registry.implementations.iter().map(|entry| &entry.id));
+    let mut seen = BTreeSet::new();
+    for name in names {
+        if !stable_id(name) {
+            return Err("invalid stable id");
+        }
+        if !seen.insert(name) {
+            return Err("duplicate id or ambiguous alias");
+        }
+    }
+    Ok(())
+}
+
+fn validate_implementations(
+    entries: &[Implementation],
+    topics: &BTreeSet<&String>,
+) -> Result<(), &'static str> {
+    if entries
         .iter()
-        .map(|topic| 1 + topic.aliases.len())
-        .sum::<usize>()
-        + registry.implementations.len();
-    if names.len() != expected_names {
-        return Err("duplicate id or ambiguous alias");
+        .any(|entry| !topics.contains(&entry.topic) || !entry.compatible())
+    {
+        return Err("unknown topic or incompatible implementation");
     }
-    for topic in &registry.topics {
-        if !tracks.contains(&topic.track)
-            || topic.prerequisites.iter().any(|id| !topics.contains(id))
-        {
-            return Err("unknown track or prerequisite");
-        }
-    }
-    validate_prerequisites(&registry.topics)?;
-    for entry in &registry.implementations {
-        if !topics.contains(&entry.topic) || !entry.compatible() {
-            return Err("unknown topic or incompatible implementation");
-        }
-        if entry.status == Status::Existing && !entry.has_existing_evidence() {
-            return Err("existing implementation requires evidence");
-        }
+    if entries
+        .iter()
+        .any(|entry| entry.status == Status::Existing && !entry.has_existing_evidence())
+    {
+        return Err("existing implementation requires evidence");
     }
     Ok(())
 }
@@ -182,7 +190,7 @@ fn registry_rejects_bad_references_and_pairings() {
     assert_eq!(validate(&registry), Err("unknown track or prerequisite"));
 
     let mut registry = fixture();
-    registry.topics[0].prerequisites = vec![registry.topics[1].id.clone()];
+    registry.topics[0].prerequisites = vec![registry.topics[0].id.clone()];
     assert_eq!(validate(&registry), Err("cyclic prerequisites"));
 
     let mut registry = fixture();
@@ -203,4 +211,31 @@ fn registry_rejects_duplicate_ids_and_aliases_shadowing_ids() {
     let shadowed = registry.topics[0].id.clone();
     registry.topics[1].aliases.push(shadowed);
     assert_eq!(validate(&registry), Err("duplicate id or ambiguous alias"));
+}
+
+#[test]
+fn registry_math_prerequisites_match_coverage_matrix() {
+    let matrix = include_str!("../../../curriculum/coverage-matrix.md");
+    for topic in fixture().topics {
+        let prefix = format!("| `{}`", topic.id);
+        let row = matrix.lines().find(|line| line.starts_with(&prefix));
+        if topic.track == "v1.mathematics" {
+            let prerequisites = row
+                .unwrap()
+                .split('|')
+                .nth(3)
+                .unwrap()
+                .split('`')
+                .skip(1)
+                .step_by(2)
+                .collect::<Vec<_>>();
+            assert_eq!(topic.prerequisites, prerequisites, "{}", topic.id);
+        } else {
+            assert!(
+                row.is_none(),
+                "planning topic {} has a coverage row",
+                topic.id
+            );
+        }
+    }
 }
