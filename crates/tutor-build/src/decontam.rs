@@ -252,6 +252,15 @@ fn contamination(row: &dedup::Fingerprinted, heldout: &HeldOut) -> Option<(&'sta
             format!("problem statement matches {}", item.origin),
         ));
     }
+    if let Some(item) = ambiguous_grouping(heldout, statement.as_ref()) {
+        return Some((
+            "heldout_notation_unverified",
+            format!(
+                "statement differs only in group delimiters from {}",
+                item.origin
+            ),
+        ));
+    }
     heldout
         .items
         .iter()
@@ -276,6 +285,21 @@ fn contamination(row: &dedup::Fingerprinted, heldout: &HeldOut) -> Option<(&'sta
                 ),
             )
         })
+}
+
+// A delimiter-only change may be harmless formatting or may change the
+// expression. Keep it out of exports pending review, without asserting a match.
+fn ambiguous_grouping<'a>(
+    heldout: &'a HeldOut,
+    candidate: Option<&dedup::Fingerprint>,
+) -> Option<&'a HeldOutItem> {
+    let candidate = candidate?;
+    let text = dedup::without_groups(&candidate.document);
+    heldout.items.iter().find(|item| {
+        item.statement.as_ref().is_some_and(|held| {
+            held.document != candidate.document && dedup::without_groups(&held.document) == text
+        })
+    })
 }
 
 fn is_jsonl(path: &std::path::Path) -> bool {
@@ -446,10 +470,39 @@ mod tests {
     #[test]
     fn possible_function_calls_are_not_canonicalized_as_multiplication() {
         let prompt = "Differentiate the function g(x + 1) and explain how the argument changes before evaluating the result.";
-        for distinct in ["g * (x + 1)", "g(x) + 1"] {
+        assert_eq!(
+            compare_statements(prompt, &prompt.replace("g(x + 1)", "g * (x + 1)")),
+            None
+        );
+        assert_eq!(
+            compare_statements(prompt, &prompt.replace("g(x + 1)", "g(x) + 1")).as_deref(),
+            Some("heldout_notation_unverified")
+        );
+    }
+
+    #[test]
+    fn delimiter_only_edits_require_review_instead_of_claiming_equivalence() {
+        for (held, candidate) in [
+            (
+                "Find the derivative of 4(sin(x) + 1)^3.",
+                "Find the derivative of 4 sin(x) + 1^3.",
+            ),
+            (
+                "Find the derivative of 4(x + 1)^3.",
+                "Find the derivative of 4[x + 1]^3.",
+            ),
+            (
+                "Find the derivative of x^3.",
+                "Find the derivative of (x^3).",
+            ),
+            (
+                "Find the derivative of (xy + 1)^2.",
+                "Find the derivative of xy + 1^2.",
+            ),
+        ] {
             assert_eq!(
-                compare_statements(prompt, &prompt.replace("g(x + 1)", distinct)),
-                None
+                compare_statements(held, candidate).as_deref(),
+                Some("heldout_notation_unverified")
             );
         }
     }

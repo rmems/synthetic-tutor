@@ -138,23 +138,11 @@ fn normalize_text(text: &str, statement: bool) -> String {
     let mut pending_space = false;
     for (offset, raw) in text.char_indices() {
         let ch = fold_glyph(raw);
-        if statement && ch == '.' && retain_decimal_point(&text, offset) {
-            if pending_space {
-                push_separator(&mut out);
-            }
-            if !out.ends_with(|ch: char| ch.is_ascii_digit()) || pending_space {
-                out.push('0');
-            }
-            out.push('.');
+        if statement && write_decimal_point(&mut out, &text, offset, pending_space) {
             pending_space = false;
             continue;
         }
-        let kind = if statement && matches!(ch, '(' | ')') {
-            Some(true)
-        } else {
-            token_kind(ch)
-        };
-        let Some(operator) = kind else {
+        let Some(operator) = notation_token(ch, statement) else {
             pending_space = true;
             continue;
         };
@@ -165,6 +153,28 @@ fn normalize_text(text: &str, statement: bool) -> String {
         pending_space = operator;
     }
     out
+}
+
+fn notation_token(ch: char, statement: bool) -> Option<bool> {
+    if statement && matches!(ch, '(' | ')' | '[' | ']') {
+        Some(true)
+    } else {
+        token_kind(ch)
+    }
+}
+
+fn write_decimal_point(out: &mut String, text: &str, offset: usize, separated: bool) -> bool {
+    if text.as_bytes()[offset] != b'.' || !retain_decimal_point(text, offset) {
+        return false;
+    }
+    if separated {
+        push_separator(out);
+    }
+    if !out.ends_with(|ch: char| ch.is_ascii_digit()) {
+        out.push('0');
+    }
+    out.push('.');
+    true
 }
 
 fn retain_decimal_point(text: &str, offset: usize) -> bool {
@@ -331,7 +341,7 @@ impl<'a> MathTokens<'a> {
     fn operator(token: &str) -> bool {
         token
             .chars()
-            .all(|ch| MATH_OPERATORS.contains(&ch) || matches!(ch, '(' | ')'))
+            .all(|ch| MATH_OPERATORS.contains(&ch) || matches!(ch, '(' | ')' | '[' | ']'))
     }
 }
 
@@ -350,59 +360,23 @@ pub fn fingerprint(text: &str) -> Fingerprint {
 pub(crate) fn statement_fingerprint(text: &str) -> Fingerprint {
     let normalized = normalize_text(text, true);
     let tokens: Vec<_> = normalized.split_ascii_whitespace().collect();
-    let groups = mathematical_groups(&tokens);
     let document = tokens
         .iter()
         .enumerate()
-        .filter(|&(index, token)| match *token {
-            "(" | ")" => groups[index],
-            "*" => !explicit_numeric_group_factor(&tokens, &groups, index),
-            _ => true,
-        })
+        .filter(|&(index, token)| *token != "*" || !explicit_numeric_group_factor(&tokens, index))
         .map(|(_, token)| *token)
         .collect::<Vec<_>>()
         .join(" ");
-    let ungrouped = document
-        .split_ascii_whitespace()
-        .filter(|token| !matches!(*token, "(" | ")"))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let shingles = shingles(&ungrouped);
+    let shingles = shingles(&without_groups(&document));
     Fingerprint { document, shingles }
 }
 
-fn mathematical_groups(tokens: &[&str]) -> Vec<bool> {
-    let mut groups = vec![false; tokens.len()];
-    let mut open = Vec::<(usize, bool)>::new();
-    for (index, &token) in tokens.iter().enumerate() {
-        match token {
-            "(" => open.push((index, true)),
-            ")" => {
-                if let Some((start, valid)) = open.pop() {
-                    let math = valid && index > start + 1;
-                    groups[start] = math;
-                    groups[index] = math;
-                    if let Some(parent) = open.last_mut() {
-                        parent.1 &= math;
-                    }
-                }
-            }
-            _ => {
-                if let Some(group) = open.last_mut() {
-                    group.1 &= scalar_math_token(token);
-                }
-            }
-        }
-    }
-    groups
-}
-
-fn scalar_math_token(token: &str) -> bool {
-    let coefficient = token.trim_end_matches(|ch: char| ch.is_ascii_alphabetic());
-    MathTokens::operator(token)
-        || function_name(token)
-        || unsigned_number(token)
-        || (token.len() == coefficient.len() + 1 && unsigned_number(coefficient))
+pub(crate) fn without_groups(document: &str) -> String {
+    document
+        .split_ascii_whitespace()
+        .filter(|token| !matches!(*token, "(" | ")" | "[" | "]"))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn unsigned_number(token: &str) -> bool {
@@ -413,11 +387,11 @@ fn unsigned_number(token: &str) -> bool {
     }
 }
 
-fn explicit_numeric_group_factor(tokens: &[&str], groups: &[bool], star: usize) -> bool {
+fn explicit_numeric_group_factor(tokens: &[&str], star: usize) -> bool {
     let Some(number) = star.checked_sub(1) else {
         return false;
     };
-    if tokens.get(star + 1) != Some(&"(") || !groups[star + 1] || !unsigned_number(tokens[number]) {
+    if !unsigned_number(tokens[number]) || tokens.get(star + 1) != Some(&"(") {
         return false;
     }
     // Leave power and division contexts unverified. Never remove a star
