@@ -1,0 +1,206 @@
+//! Offline checks for the seeded curriculum vocabulary.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use serde::Deserialize;
+
+const FIXTURE: &str = include_str!("../../../curriculum/registry-v1.json");
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Registry {
+    schema_version: u32,
+    tracks: Vec<String>,
+    topics: Vec<Topic>,
+    implementations: Vec<Implementation>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Topic {
+    id: String,
+    aliases: Vec<String>,
+    track: String,
+    prerequisites: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Implementation {
+    id: String,
+    topic: String,
+    language: String,
+    framework: Option<String>,
+    version: Option<String>,
+    runtime: Option<String>,
+    verifier: String,
+    objective: Objective,
+    status: Status,
+    evidence: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Objective {
+    Cpt,
+    Sft,
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum Status {
+    Existing,
+    Planned,
+}
+
+impl Implementation {
+    fn compatible(&self) -> bool {
+        matches!(
+            (
+                self.language.as_str(),
+                self.framework.as_deref(),
+                self.runtime.as_deref()
+            ),
+            ("math", None, None)
+                | ("python", Some("numpy" | "pytorch"), Some("cpython"))
+                | ("sql", None, Some("sqlite"))
+        )
+    }
+
+    // This tests the registry's status distinction. It is not a release gate.
+    fn has_existing_evidence(&self) -> bool {
+        self.status == Status::Existing && self.evidence.is_some()
+    }
+}
+
+fn validate(registry: &Registry) -> Result<(), &'static str> {
+    let tracks: BTreeSet<_> = registry.tracks.iter().collect();
+    if registry.schema_version != 1 || tracks.len() != registry.tracks.len() {
+        return Err("invalid version or repeated track");
+    }
+    let topics: BTreeSet<_> = registry.topics.iter().map(|topic| &topic.id).collect();
+    if tracks.iter().chain(&topics).any(|id| !stable_id(id))
+        || registry
+            .implementations
+            .iter()
+            .any(|entry| !stable_id(&entry.id))
+    {
+        return Err("invalid stable id");
+    }
+    let names: BTreeSet<_> = registry
+        .topics
+        .iter()
+        .flat_map(|topic| std::iter::once(&topic.id).chain(topic.aliases.iter()))
+        .chain(registry.implementations.iter().map(|entry| &entry.id))
+        .collect();
+    let expected_names = registry
+        .topics
+        .iter()
+        .map(|topic| 1 + topic.aliases.len())
+        .sum::<usize>()
+        + registry.implementations.len();
+    if names.len() != expected_names {
+        return Err("duplicate id or ambiguous alias");
+    }
+    for topic in &registry.topics {
+        if !tracks.contains(&topic.track)
+            || topic.prerequisites.iter().any(|id| !topics.contains(id))
+        {
+            return Err("unknown track or prerequisite");
+        }
+    }
+    validate_prerequisites(&registry.topics)?;
+    for entry in &registry.implementations {
+        if !topics.contains(&entry.topic) || !entry.compatible() {
+            return Err("unknown topic or incompatible implementation");
+        }
+        if entry.status == Status::Existing && !entry.has_existing_evidence() {
+            return Err("existing implementation requires evidence");
+        }
+    }
+    Ok(())
+}
+
+fn stable_id(id: &str) -> bool {
+    id.split('.').all(|part| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+    })
+}
+
+fn validate_prerequisites(topics: &[Topic]) -> Result<(), &'static str> {
+    let mut resolved = BTreeSet::new();
+    while resolved.len() < topics.len() {
+        let previous = resolved.len();
+        for topic in topics {
+            if topic.prerequisites.iter().all(|id| resolved.contains(id)) {
+                resolved.insert(&topic.id);
+            }
+        }
+        if previous == resolved.len() {
+            return Err("cyclic prerequisites");
+        }
+    }
+    Ok(())
+}
+
+fn fixture() -> Registry {
+    serde_json::from_str(FIXTURE).unwrap()
+}
+
+#[test]
+fn registry_links_current_math_evidence_and_keeps_runtime_examples_planned() {
+    let registry = fixture();
+    assert_eq!(validate(&registry), Ok(()));
+    let [math, numpy, pytorch, sql] = registry.implementations.as_slice() else {
+        panic!("expected the four seed implementations");
+    };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    assert!(root.join(math.evidence.as_ref().unwrap()).is_file());
+    assert!(math.has_existing_evidence());
+    assert_eq!(math.verifier, "rust.step_replay");
+    assert!(matches!(math.objective, Objective::Sft));
+    assert!(math.runtime.is_none());
+    assert_eq!(numpy.topic, pytorch.topic);
+    for entry in [numpy, pytorch, sql] {
+        assert!(!entry.has_existing_evidence());
+        assert!(entry.version.is_none());
+        assert!(entry.evidence.is_none());
+        assert!(entry.verifier.starts_with("planned."));
+    }
+}
+
+#[test]
+fn registry_rejects_bad_references_and_pairings() {
+    let mut registry = fixture();
+    registry.topics[1]
+        .prerequisites
+        .push("missing.topic".into());
+    assert_eq!(validate(&registry), Err("unknown track or prerequisite"));
+
+    let mut registry = fixture();
+    registry.topics[0].prerequisites = vec![registry.topics[1].id.clone()];
+    assert_eq!(validate(&registry), Err("cyclic prerequisites"));
+
+    let mut registry = fixture();
+    registry.implementations[1].language = "sql".into();
+    assert_eq!(
+        validate(&registry),
+        Err("unknown topic or incompatible implementation")
+    );
+}
+
+#[test]
+fn registry_rejects_duplicate_ids_and_aliases_shadowing_ids() {
+    let mut registry = fixture();
+    registry.implementations[1].id = registry.implementations[0].id.clone();
+    assert_eq!(validate(&registry), Err("duplicate id or ambiguous alias"));
+
+    let mut registry = fixture();
+    let shadowed = registry.topics[0].id.clone();
+    registry.topics[1].aliases.push(shadowed);
+    assert_eq!(validate(&registry), Err("duplicate id or ambiguous alias"));
+}
