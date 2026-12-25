@@ -1,57 +1,73 @@
 //! Original integer derivative fixtures for the read-only task-pack audit.
 
-use serde_json::json;
+use serde_json::{Value, json};
 use tutor_schema::{Answer, Problem};
 use tutor_teachers::{StatementBinding, audit_pilot_statement};
 
 const CHAIN: &str = "Let p(x) = x^2 and q(x) = x + 3. If h(x) = p(q(x)), compute h'(-1).";
 const PRODUCT: &str = "Let p(x) = x + 2 and q(x) = 2x - 1. If h(x) = p(x)·q(x), compute h'(1).";
 
-fn chain() -> Problem {
-    let problem = Problem::from_value(json!({
-        "schema_version": 1, "problem_id": "chain_rule_at_point/v1/seed-1107",
-        "topic": "calculus.derivatives.chain_rule",
-        "generator": {"name": "chain_rule_at_point", "version": 1, "language": "julia", "runtime_version": "invented-fixture", "seed": 1107},
-        "statement": CHAIN,
-        "parameters": {"kind":"chain_rule_at_point", "outer":[0,0,1], "inner":[3,1], "point":-1},
-        "difficulty":{"max_degree":2, "coefficient_bound":3, "point_bound":1},
-        "answer":{"kind":"integer","value":4},
-        "steps":[
-            {"kind":"evaluate_polynomial","coefficients":[3,1],"point":-1,"value":2},
-            {"kind":"differentiate_polynomial","input":[0,0,1],"output":[0,2]},
-            {"kind":"differentiate_polynomial","input":[3,1],"output":[1]},
-            {"kind":"evaluate_polynomial","coefficients":[0,2],"point":2,"value":4},
-            {"kind":"evaluate_polynomial","coefficients":[1],"point":-1,"value":1},
-            {"kind":"multiply","factors":[4,1],"value":4}
-        ],
-        "misconception_ids":["derivatives.chain_rule"]
-    })).unwrap();
+fn verified_fixture(family: &str, seed: u64, statement: &str, mut data: Value) -> Problem {
+    let name = format!("{family}_at_point");
+    data["schema_version"] = json!(1);
+    data["problem_id"] = json!(format!("{name}/v1/seed-{seed}"));
+    data["topic"] = json!(format!("calculus.derivatives.{family}"));
+    data["generator"] = json!({
+        "name": name,
+        "version": 1,
+        "language": "julia",
+        "runtime_version": "invented-fixture",
+        "seed": seed
+    });
+    data["statement"] = json!(statement);
+    data["misconception_ids"] = json!([format!("derivatives.{family}")]);
+    let problem = Problem::from_value(data).unwrap();
     tutor_verify::verify(&problem).unwrap()
 }
 
+fn chain() -> Problem {
+    verified_fixture(
+        "chain_rule",
+        1107,
+        CHAIN,
+        json!({
+            "parameters": {"kind":"chain_rule_at_point", "outer":[0,0,1], "inner":[3,1], "point":-1},
+            "difficulty":{"max_degree":2, "coefficient_bound":3, "point_bound":1},
+            "answer":{"kind":"integer","value":4},
+            "steps":[
+                {"kind":"evaluate_polynomial","coefficients":[3,1],"point":-1,"value":2},
+                {"kind":"differentiate_polynomial","input":[0,0,1],"output":[0,2]},
+                {"kind":"differentiate_polynomial","input":[3,1],"output":[1]},
+                {"kind":"evaluate_polynomial","coefficients":[0,2],"point":2,"value":4},
+                {"kind":"evaluate_polynomial","coefficients":[1],"point":-1,"value":1},
+                {"kind":"multiply","factors":[4,1],"value":4}
+            ]
+        }),
+    )
+}
+
 fn product() -> Problem {
-    let problem = Problem::from_value(json!({
-        "schema_version": 1, "problem_id": "product_rule_at_point/v1/seed-1108",
-        "topic": "calculus.derivatives.product_rule",
-        "generator": {"name": "product_rule_at_point", "version": 1, "language": "julia", "runtime_version": "invented-fixture", "seed": 1108},
-        "statement": PRODUCT,
-        "parameters": {"kind":"product_rule_at_point", "p":[2,1], "q":[-1,2], "point":1},
-        "difficulty":{"max_degree":1, "coefficient_bound":2, "point_bound":1},
-        "answer":{"kind":"integer","value":7},
-        "steps":[
-            {"kind":"differentiate_polynomial","input":[2,1],"output":[1]},
-            {"kind":"differentiate_polynomial","input":[-1,2],"output":[2]},
-            {"kind":"evaluate_polynomial","coefficients":[2,1],"point":1,"value":3},
-            {"kind":"evaluate_polynomial","coefficients":[-1,2],"point":1,"value":1},
-            {"kind":"evaluate_polynomial","coefficients":[1],"point":1,"value":1},
-            {"kind":"evaluate_polynomial","coefficients":[2],"point":1,"value":2},
-            {"kind":"multiply","factors":[1,1],"value":1},
-            {"kind":"multiply","factors":[3,2],"value":6},
-            {"kind":"add","addends":[1,6],"value":7}
-        ],
-        "misconception_ids":["derivatives.product_rule"]
-    })).unwrap();
-    tutor_verify::verify(&problem).unwrap()
+    verified_fixture(
+        "product_rule",
+        1108,
+        PRODUCT,
+        json!({
+            "parameters": {"kind":"product_rule_at_point", "p":[2,1], "q":[-1,2], "point":1},
+            "difficulty":{"max_degree":1, "coefficient_bound":2, "point_bound":1},
+            "answer":{"kind":"integer","value":7},
+            "steps":[
+                {"kind":"differentiate_polynomial","input":[2,1],"output":[1]},
+                {"kind":"differentiate_polynomial","input":[-1,2],"output":[2]},
+                {"kind":"evaluate_polynomial","coefficients":[2,1],"point":1,"value":3},
+                {"kind":"evaluate_polynomial","coefficients":[-1,2],"point":1,"value":1},
+                {"kind":"evaluate_polynomial","coefficients":[1],"point":1,"value":1},
+                {"kind":"evaluate_polynomial","coefficients":[2],"point":1,"value":2},
+                {"kind":"multiply","factors":[1,1],"value":1},
+                {"kind":"multiply","factors":[3,2],"value":6},
+                {"kind":"add","addends":[1,6],"value":7}
+            ]
+        }),
+    )
 }
 
 #[test]
