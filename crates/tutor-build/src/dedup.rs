@@ -129,10 +129,32 @@ const MATH_OPERATORS: &[char] = &['+', '-', '*', '/', '^', '=', '<', '>', '\''];
 /// Brackets, spacing and prose punctuation are rendering; operators and
 /// signs change the math.
 pub fn normalize(text: &str) -> String {
+    normalize_text(text, false)
+}
+
+fn normalize_text(text: &str, statement: bool) -> String {
+    let text = strip_emphasis(text);
     let mut out = String::with_capacity(text.len());
     let mut pending_space = false;
-    for ch in strip_emphasis(text).chars().map(fold_glyph) {
-        let Some(operator) = token_kind(ch) else {
+    for (offset, raw) in text.char_indices() {
+        let ch = fold_glyph(raw);
+        if statement && ch == '.' && retain_decimal_point(&text, offset) {
+            if pending_space {
+                push_separator(&mut out);
+            }
+            if !out.ends_with(|ch: char| ch.is_ascii_digit()) || pending_space {
+                out.push('0');
+            }
+            out.push('.');
+            pending_space = false;
+            continue;
+        }
+        let kind = if statement && matches!(ch, '(' | ')') {
+            Some(true)
+        } else {
+            token_kind(ch)
+        };
+        let Some(operator) = kind else {
             pending_space = true;
             continue;
         };
@@ -143,6 +165,17 @@ pub fn normalize(text: &str) -> String {
         pending_space = operator;
     }
     out
+}
+
+fn retain_decimal_point(text: &str, offset: usize) -> bool {
+    let next_is_digit = text
+        .as_bytes()
+        .get(offset + 1)
+        .is_some_and(u8::is_ascii_digit);
+    let follows_word = text[..offset].ends_with(|ch: char| {
+        ch == '_' || ch == '.' || (ch.is_alphanumeric() && !ch.is_ascii_digit())
+    });
+    next_is_digit && !follows_word
 }
 
 /// `text` with Markdown emphasis markers (`*`/`**` runs that open or close
@@ -296,7 +329,9 @@ impl<'a> MathTokens<'a> {
     }
 
     fn operator(token: &str) -> bool {
-        token.chars().all(|ch| MATH_OPERATORS.contains(&ch))
+        token
+            .chars()
+            .all(|ch| MATH_OPERATORS.contains(&ch) || matches!(ch, '(' | ')'))
     }
 }
 
@@ -309,6 +344,88 @@ pub fn fingerprint(text: &str) -> Fingerprint {
     let document = normalize(text);
     let shingles = shingles(&document);
     Fingerprint { document, shingles }
+}
+
+/// Keep numeric literals and mathematical groups for held-out statements only.
+pub(crate) fn statement_fingerprint(text: &str) -> Fingerprint {
+    let normalized = normalize_text(text, true);
+    let tokens: Vec<_> = normalized.split_ascii_whitespace().collect();
+    let groups = mathematical_groups(&tokens);
+    let document = tokens
+        .iter()
+        .enumerate()
+        .filter(|&(index, token)| match *token {
+            "(" | ")" => groups[index],
+            "*" => !explicit_numeric_group_factor(&tokens, &groups, index),
+            _ => true,
+        })
+        .map(|(_, token)| *token)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let ungrouped = document
+        .split_ascii_whitespace()
+        .filter(|token| !matches!(*token, "(" | ")"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let shingles = shingles(&ungrouped);
+    Fingerprint { document, shingles }
+}
+
+fn mathematical_groups(tokens: &[&str]) -> Vec<bool> {
+    let mut groups = vec![false; tokens.len()];
+    let mut open = Vec::<(usize, bool)>::new();
+    for (index, &token) in tokens.iter().enumerate() {
+        match token {
+            "(" => open.push((index, true)),
+            ")" => {
+                if let Some((start, valid)) = open.pop() {
+                    let math = valid && index > start + 1;
+                    groups[start] = math;
+                    groups[index] = math;
+                    if let Some(parent) = open.last_mut() {
+                        parent.1 &= math;
+                    }
+                }
+            }
+            _ => {
+                if let Some(group) = open.last_mut() {
+                    group.1 &= scalar_math_token(token);
+                }
+            }
+        }
+    }
+    groups
+}
+
+fn scalar_math_token(token: &str) -> bool {
+    let coefficient = token.trim_end_matches(|ch: char| ch.is_ascii_alphabetic());
+    MathTokens::operator(token)
+        || function_name(token)
+        || unsigned_number(token)
+        || (token.len() == coefficient.len() + 1 && unsigned_number(coefficient))
+}
+
+fn unsigned_number(token: &str) -> bool {
+    let digits = |value: &str| !value.is_empty() && value.bytes().all(|ch| ch.is_ascii_digit());
+    match token.split_once('.') {
+        Some((whole, fraction)) => digits(whole) && digits(fraction),
+        None => digits(token),
+    }
+}
+
+fn explicit_numeric_group_factor(tokens: &[&str], groups: &[bool], star: usize) -> bool {
+    let Some(number) = star.checked_sub(1) else {
+        return false;
+    };
+    if tokens.get(star + 1) != Some(&"(") || !groups[star + 1] || !unsigned_number(tokens[number]) {
+        return false;
+    }
+    // Leave power and division contexts unverified. Never remove a star
+    // following an identifier, which could turn a product into a call.
+    let before_number = &tokens[number.saturating_sub(2)..number];
+    !before_number
+        .iter()
+        .any(|token| matches!(*token, "/" | "^"))
 }
 
 /// Word [`SHINGLE_WORDS`]-shingle set of a normalized document. Documents
