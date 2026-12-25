@@ -129,10 +129,20 @@ const MATH_OPERATORS: &[char] = &['+', '-', '*', '/', '^', '=', '<', '>', '\''];
 /// Brackets, spacing and prose punctuation are rendering; operators and
 /// signs change the math.
 pub fn normalize(text: &str) -> String {
+    normalize_text(text, false)
+}
+
+fn normalize_text(text: &str, statement: bool) -> String {
+    let text = strip_emphasis(text);
     let mut out = String::with_capacity(text.len());
     let mut pending_space = false;
-    for ch in strip_emphasis(text).chars().map(fold_glyph) {
-        let Some(operator) = token_kind(ch) else {
+    for (offset, raw) in text.char_indices() {
+        let ch = fold_glyph(raw);
+        if statement && write_decimal_point(&mut out, &text, offset, pending_space) {
+            pending_space = false;
+            continue;
+        }
+        let Some(operator) = notation_token(ch, statement) else {
             pending_space = true;
             continue;
         };
@@ -143,6 +153,39 @@ pub fn normalize(text: &str) -> String {
         pending_space = operator;
     }
     out
+}
+
+fn notation_token(ch: char, statement: bool) -> Option<bool> {
+    if statement && matches!(ch, '(' | ')' | '[' | ']') {
+        Some(true)
+    } else {
+        token_kind(ch)
+    }
+}
+
+fn write_decimal_point(out: &mut String, text: &str, offset: usize, separated: bool) -> bool {
+    if text.as_bytes()[offset] != b'.' || !retain_decimal_point(text, offset) {
+        return false;
+    }
+    if separated {
+        push_separator(out);
+    }
+    if !out.ends_with(|ch: char| ch.is_ascii_digit()) {
+        out.push('0');
+    }
+    out.push('.');
+    true
+}
+
+fn retain_decimal_point(text: &str, offset: usize) -> bool {
+    let next_is_digit = text
+        .as_bytes()
+        .get(offset + 1)
+        .is_some_and(u8::is_ascii_digit);
+    let follows_word = text[..offset].ends_with(|ch: char| {
+        ch == '_' || ch == '.' || (ch.is_alphanumeric() && !ch.is_ascii_digit())
+    });
+    next_is_digit && !follows_word
 }
 
 /// `text` with Markdown emphasis markers (`*`/`**` runs that open or close
@@ -252,11 +295,12 @@ impl<'a> MathTokens<'a> {
         let token = self.token(index);
         Self::operator(token)
             || self.function_context(index)
+            || call_label(&self.tokens, index)
             || (token.chars().any(|ch| ch.is_ascii_digit()) && self.digit_context(index))
     }
 
     fn digit_context(&self, index: usize) -> bool {
-        self.near_operator(index) || self.near_function(index) || self.after_function_at(index)
+        self.near_operator(index) || self.near_function(index) || self.evaluation_target(index)
     }
 
     fn function_context(&self, index: usize) -> bool {
@@ -291,13 +335,50 @@ impl<'a> MathTokens<'a> {
             .is_some_and(|t| function_name(t))
     }
 
-    fn after_function_at(&self, index: usize) -> bool {
-        index >= 2 && self.tokens[index - 1] == "at" && function_name(self.tokens[index - 2])
+    fn evaluation_target(&self, index: usize) -> bool {
+        let context = match &self.tokens[..index] {
+            [context @ .., "+" | "-"] => context,
+            context => context,
+        };
+        matches!(context, [.., "at"] | [.., "at", "the", "point"])
     }
 
     fn operator(token: &str) -> bool {
-        token.chars().all(|ch| MATH_OPERATORS.contains(&ch))
+        token
+            .chars()
+            .all(|ch| MATH_OPERATORS.contains(&ch) || matches!(ch, '(' | ')' | '[' | ']'))
     }
+}
+
+fn call_label(tokens: &[&str], index: usize) -> bool {
+    let label = tokens[index];
+    let is_function = function_name(label) || standard_function(label);
+    if !is_function || tokens.get(index + 1) != Some(&"(") {
+        return false;
+    }
+    match tokens.get(index + 2..) {
+        Some([name, "(", ..]) if standard_function(name) => true,
+        Some([argument, ..]) => starts_scalar_argument(argument),
+        _ => false,
+    }
+}
+
+fn standard_function(token: &str) -> bool {
+    matches!(token, "sin" | "cos" | "tan" | "ln" | "log" | "sqrt" | "exp")
+}
+
+fn starts_scalar_argument(token: &str) -> bool {
+    function_name(token) || unsigned_number(token) || matches!(token, "(" | "+" | "-")
+}
+
+pub(crate) fn call_labels(document: &str) -> Vec<&str> {
+    let tokens: Vec<_> = document.split_ascii_whitespace().collect();
+    tokens
+        .iter()
+        .enumerate()
+        .filter(|&(index, _)| call_label(&tokens, index))
+        .map(|(_, &token)| token)
+        .collect()
 }
 
 fn function_name(token: &str) -> bool {
@@ -309,6 +390,125 @@ pub fn fingerprint(text: &str) -> Fingerprint {
     let document = normalize(text);
     let shingles = shingles(&document);
     Fingerprint { document, shingles }
+}
+
+/// Keep numeric literals and mathematical groups for held-out statements only.
+pub(crate) fn statement_fingerprint(text: &str) -> Fingerprint {
+    let normalized = normalize_text(text, true);
+    let tokens: Vec<_> = normalized.split_ascii_whitespace().collect();
+    let brackets = arithmetic_brackets(&tokens);
+    let document = tokens
+        .iter()
+        .enumerate()
+        .filter(|&(index, token)| {
+            *token != "*" || !explicit_numeric_group_factor(&tokens, &brackets, index)
+        })
+        .map(|(_, token)| canonical_decimal(token))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let shingles = shingles(&grouping_projection(&document));
+    Fingerprint { document, shingles }
+}
+
+/// Remove group delimiters for similarity checks. Recover the product marker
+/// for a numeric coefficient followed by exactly one round-grouped variable.
+/// Compound groups can change multiplication scope and keep their distinction.
+pub(crate) fn grouping_projection(document: &str) -> String {
+    let tokens: Vec<_> = document.split_ascii_whitespace().collect();
+    tokens
+        .iter()
+        .enumerate()
+        .filter_map(|(index, &token)| match token {
+            "(" if grouped_variable_factor(&tokens, index) => Some("*"),
+            "(" | ")" | "[" | "]" => None,
+            _ => Some(token),
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn grouped_variable_factor(tokens: &[&str], open: usize) -> bool {
+    let Some(coefficient) = open.checked_sub(1) else {
+        return false;
+    };
+    matches!(tokens.get(open + 1..), Some([variable, ")", ..]) if function_name(variable))
+        && numeric_coefficient(tokens, coefficient)
+}
+
+fn canonical_decimal(token: &str) -> &str {
+    if token.contains('.') && unsigned_number(token) {
+        // Trim the spelling directly to preserve exact values at any precision.
+        return token.trim_end_matches('0').trim_end_matches('.');
+    }
+    token
+}
+
+fn unsigned_number(token: &str) -> bool {
+    let digits = |value: &str| !value.is_empty() && value.bytes().all(|ch| ch.is_ascii_digit());
+    match token.split_once('.') {
+        Some((whole, fraction)) => digits(whole) && digits(fraction),
+        None => digits(token),
+    }
+}
+
+fn explicit_numeric_group_factor(tokens: &[&str], brackets: &[bool], star: usize) -> bool {
+    let Some(number) = star.checked_sub(1) else {
+        return false;
+    };
+    let group = tokens.get(star + 1) == Some(&"(") || brackets.get(star + 1) == Some(&true);
+    group && numeric_coefficient(tokens, number)
+}
+
+fn numeric_coefficient(tokens: &[&str], index: usize) -> bool {
+    // Exclude identifiers and leave power and division contexts unverified.
+    let before_number = &tokens[index.saturating_sub(2)..index];
+    unsigned_number(tokens[index])
+        && !before_number
+            .iter()
+            .any(|token| matches!(*token, "/" | "^"))
+}
+
+/// Locate square groups containing arithmetic in one pass. A lone bracketed
+/// number may be a citation, so its delimiter does not qualify as a factor.
+fn arithmetic_brackets(tokens: &[&str]) -> Vec<bool> {
+    let mut starts = vec![false; tokens.len()];
+    let mut groups = Vec::new();
+    let mut operators = 0;
+    for (index, &token) in tokens.iter().enumerate() {
+        match token {
+            "[" | "(" => groups.push(OpenGroup {
+                token,
+                index,
+                operators,
+            }),
+            "]" | ")" => close_group(&mut groups, token, operators, &mut starts),
+            "+" | "-" | "*" | "/" | "^" => operators += 1,
+            _ => {}
+        }
+    }
+    starts
+}
+
+struct OpenGroup<'a> {
+    token: &'a str,
+    index: usize,
+    operators: usize,
+}
+
+fn close_group(
+    groups: &mut Vec<OpenGroup<'_>>,
+    closer: &str,
+    operators: usize,
+    starts: &mut [bool],
+) {
+    let Some(group) = groups.pop() else {
+        return;
+    };
+    match (group.token, closer) {
+        ("[", "]") => starts[group.index] = operators > group.operators,
+        ("(", ")") => {}
+        _ => groups.clear(),
+    }
 }
 
 /// Word [`SHINGLE_WORDS`]-shingle set of a normalized document. Documents

@@ -115,7 +115,7 @@ fn parse_record(file: &std::path::Path, chunk: &Chunk<'_>) -> Result<HeldOutItem
     let has_statement_text = item
         .statement
         .as_ref()
-        .is_some_and(|statement| !statement.document.trim().is_empty());
+        .is_some_and(|statement| !dedup::grouping_projection(&statement.document).is_empty());
     if metadata_only_record(&item, has_statement_text, words) {
         return Err(BuildError::heldout(
             file,
@@ -143,7 +143,7 @@ impl HeldOutItem {
             statement: value
                 .get("statement")
                 .and_then(serde_json::Value::as_str)
-                .map(dedup::fingerprint),
+                .map(dedup::statement_fingerprint),
         }
     }
 }
@@ -225,24 +225,32 @@ fn contamination(row: &dedup::Fingerprinted, heldout: &HeldOut) -> Option<(&'sta
             format!("problem_id {problem_id:?} is held out by {}", item.origin),
         ));
     }
-    if let Some(item) = heldout
-        .items
-        .iter()
-        .find(|item| item.fingerprint.document == row.fingerprint.document)
-    {
+    let statement = row
+        .checked
+        .problem
+        .as_ref()
+        .map(|problem| dedup::statement_fingerprint(&problem.statement));
+    exact_text_match(row, heldout, statement.as_ref())
+        .or_else(|| near_text_match(row, heldout, statement.as_ref()))
+        .or_else(|| grouping_review(heldout, statement.as_ref()))
+}
+
+fn exact_text_match(
+    row: &dedup::Fingerprinted,
+    heldout: &HeldOut,
+    statement: Option<&dedup::Fingerprint>,
+) -> Option<(&'static str, String)> {
+    if let Some(item) = heldout.items.iter().find(|item| {
+        item.fingerprint.document == row.fingerprint.document
+            && !poses_different_math(item, statement)
+    }) {
         return Some((
             "heldout_exact_match",
             format!("normalized text matches {}", item.origin),
         ));
     }
-    // An identical problem statement under a different `problem_id` still
-    // contaminates; compare statements directly when both records have one.
-    let statement = row
-        .checked
-        .problem
-        .as_ref()
-        .map(|problem| dedup::fingerprint(&problem.statement));
-    if let Some(fingerprint) = &statement
+    // A held-out statement can match even if the problem ID and dialogue differ.
+    if let Some(fingerprint) = statement
         && let Some(item) = heldout.items.iter().find(|item| {
             item.statement
                 .as_ref()
@@ -254,14 +262,22 @@ fn contamination(row: &dedup::Fingerprinted, heldout: &HeldOut) -> Option<(&'sta
             format!("problem statement matches {}", item.origin),
         ));
     }
+    None
+}
+
+fn near_text_match(
+    row: &dedup::Fingerprinted,
+    heldout: &HeldOut,
+    statement: Option<&dedup::Fingerprint>,
+) -> Option<(&'static str, String)> {
     heldout
         .items
         .iter()
-        .filter(|item| !poses_different_math(item, statement.as_ref()))
+        .filter(|item| !poses_different_math(item, statement))
         .map(|item| {
             let mut similarity =
                 dedup::jaccard(&item.fingerprint.shingles, &row.fingerprint.shingles);
-            if let (Some(held), Some(candidate)) = (&item.statement, &statement) {
+            if let (Some(held), Some(candidate)) = (&item.statement, statement) {
                 similarity = similarity.max(dedup::jaccard(&held.shingles, &candidate.shingles));
             }
             (item, similarity)
@@ -278,6 +294,49 @@ fn contamination(row: &dedup::Fingerprinted, heldout: &HeldOut) -> Option<(&'sta
                 ),
             )
         })
+}
+
+// A grouping change may be formatting or may change the expression. Check
+// for near copies with the same remaining math without asserting equivalence.
+fn grouping_review(
+    heldout: &HeldOut,
+    candidate: Option<&dedup::Fingerprint>,
+) -> Option<(&'static str, String)> {
+    let candidate = candidate?;
+    let projected = dedup::grouping_projection(&candidate.document);
+    let item = heldout.items.iter().find(|item| {
+        item.statement
+            .as_ref()
+            .is_some_and(|held| grouping_needs_review(held, candidate, &projected))
+    })?;
+    Some((
+        "heldout_notation_unverified",
+        format!(
+            "similar statement with different grouping from {}",
+            item.origin
+        ),
+    ))
+}
+
+fn grouping_needs_review(
+    held: &dedup::Fingerprint,
+    candidate: &dedup::Fingerprint,
+    projected_candidate: &str,
+) -> bool {
+    if dedup::jaccard(&held.shingles, &candidate.shingles) < dedup::NEAR_DUPLICATE_THRESHOLD {
+        return false;
+    }
+    let projected_held = dedup::grouping_projection(&held.document);
+    // Identical non-group tokens suffice for a hold. Delimiters themselves
+    // can change which tokens the call heuristic recognizes.
+    if projected_held == projected_candidate && held.document != candidate.document {
+        return true;
+    }
+    if dedup::call_labels(&held.document) != dedup::call_labels(&candidate.document) {
+        return false;
+    }
+    dedup::math_signature(&held.document) != dedup::math_signature(&candidate.document)
+        && dedup::math_signature(&projected_held) == dedup::math_signature(projected_candidate)
 }
 
 fn is_jsonl(path: &std::path::Path) -> bool {
@@ -403,6 +462,311 @@ mod tests {
         }));
         let (code, _) = contamination(&row, &heldout).expect("same problem in Unicode notation");
         assert_eq!(code, "heldout_exact_match");
+    }
+
+    fn compare_statements(held: &str, candidate_text: &str) -> Option<String> {
+        let heldout = heldout_with(serde_json::json!({
+            "problem_id": "invented-heldout",
+            "statement": held,
+        }));
+        let mut checked = candidate().checked;
+        checked.problem.as_mut().unwrap().statement = candidate_text.into();
+        let row = dedup::fingerprinted(checked);
+        let mut rejected = Vec::new();
+        run(vec![row], &heldout, &mut rejected);
+        rejected.pop().map(|row| row.code)
+    }
+
+    #[test]
+    fn leading_decimal_point_changes_the_evaluation_point() {
+        let at_one = "Differentiate the cubic f(x) = x^3 and evaluate its derivative at x = 1.";
+        let at_tenth = at_one.replace("x = 1", "x = .1");
+        assert_eq!(compare_statements(at_one, &at_tenth), None);
+        assert_eq!(
+            compare_statements(&at_tenth.replace(".1", "0.1"), &at_tenth).as_deref(),
+            Some("heldout_exact_match")
+        );
+    }
+
+    #[test]
+    fn numeric_grouped_products_match_without_erasing_the_power_base() {
+        let prompt = "Differentiate the function r(x) = 4(x + 1)^3, then explain how the exponent and the coefficient contribute to the derivative.";
+        for spelling in ["4 * (x + 1)^3", "4 \u{00d7} (x + 1)^3"] {
+            let candidate = prompt.replace("4(x + 1)^3", spelling);
+            assert_eq!(
+                compare_statements(prompt, &candidate).as_deref(),
+                Some("heldout_exact_match")
+            );
+        }
+        assert_eq!(
+            compare_statements(prompt, &prompt.replace("4(x + 1)^3", "4*x + 1^3")),
+            None
+        );
+    }
+
+    #[test]
+    fn possible_function_calls_are_not_canonicalized_as_multiplication() {
+        let prompt = "Differentiate the function g(x + 1) and explain how the argument changes before evaluating the result.";
+        assert_eq!(
+            compare_statements(prompt, &prompt.replace("g(x + 1)", "g * (x + 1)")),
+            None
+        );
+        assert_eq!(
+            compare_statements(prompt, &prompt.replace("g(x + 1)", "g(x) + 1")).as_deref(),
+            Some("heldout_notation_unverified")
+        );
+    }
+
+    #[test]
+    fn delimiter_only_edits_require_review_instead_of_claiming_equivalence() {
+        for (held, candidate) in [
+            (
+                "Find the derivative of 4(sin(x) + 1)^3.",
+                "Find the derivative of 4 sin(x) + 1^3.",
+            ),
+            (
+                "Find the derivative of 4(x + 1)^3.",
+                "Find the derivative of 4[x + 1]^3.",
+            ),
+            (
+                "Find the derivative of x^3.",
+                "Find the derivative of (x^3).",
+            ),
+            (
+                "Find the derivative of (xy + 1)^2.",
+                "Find the derivative of xy + 1^2.",
+            ),
+        ] {
+            assert_eq!(
+                compare_statements(held, candidate).as_deref(),
+                Some("heldout_notation_unverified")
+            );
+        }
+    }
+
+    #[test]
+    fn grouping_and_prose_edits_still_require_review() {
+        let prompt = "Differentiate f(x) = x^3 at x = 1, explain the rule that applies, and show the steps you used to obtain the simplified result.";
+        let redundant = prompt
+            .replace("x^3", "(x^3)")
+            .replace("simplified result", "simplified answer");
+        assert_eq!(
+            compare_statements(prompt, &redundant).as_deref(),
+            Some("heldout_notation_unverified")
+        );
+        let distinct = redundant.replace("x = 1", "x = 2");
+        assert_eq!(compare_statements(prompt, &distinct), None);
+    }
+
+    #[test]
+    fn numeric_square_bracket_factors_match_in_both_spellings() {
+        let prompt = "Differentiate the function r(x) = 4[x + 1]^3, then explain how its coefficient affects the derivative.";
+        let explicit = prompt.replace("4[", "4 * [");
+        assert_eq!(
+            compare_statements(prompt, &explicit).as_deref(),
+            Some("heldout_exact_match")
+        );
+    }
+
+    #[test]
+    fn group_delimiters_alone_are_not_a_usable_held_out_statement() {
+        let chunk = Chunk {
+            location: String::new(),
+            text: r#"{"statement":"() []"}"#,
+        };
+        assert!(parse_record(std::path::Path::new("empty-statement.json"), &chunk).is_err());
+    }
+
+    #[test]
+    fn prose_evaluation_points_and_function_names_distinguish_problems() {
+        let prompt = "Use the derivative definition to find f(2) for the named function and explain how to evaluate the resulting derivative at 1 with the steps in order.";
+        assert_eq!(
+            compare_statements(prompt, &prompt.replace("at 1", "at .1")),
+            None
+        );
+        assert_eq!(
+            compare_statements(prompt, &prompt.replace("f(2)", "g(2)")),
+            None
+        );
+        assert_eq!(
+            compare_statements(prompt, &prompt.replace("at 1", "at -1")),
+            None
+        );
+        assert_eq!(
+            compare_statements(
+                &prompt.replace("at 1", "at .1"),
+                &prompt.replace("at 1", "at 0.1")
+            )
+            .as_deref(),
+            Some("heldout_exact_match")
+        );
+    }
+
+    #[test]
+    fn prose_parentheses_receive_review_when_other_math_agrees() {
+        let prompt = "Differentiate f(x) = x^3 at x = 1 and explain which factor was missed. Then write the simplified result and explain each step in order. Show how the power rule applies and identify where the requested evaluation point enters the calculation.";
+        let edited = prompt.replace("explain which", "explain (briefly) which");
+        assert_eq!(
+            compare_statements(prompt, &edited).as_deref(),
+            Some("heldout_notation_unverified")
+        );
+        assert_eq!(
+            compare_statements(prompt, &edited.replace("at x = 1", "at x = .1")),
+            None
+        );
+    }
+
+    #[test]
+    fn nested_bracketed_products_match_without_treating_citations_as_factors() {
+        for factor in ["[sin(x) + 1]^3", "[(x+1)^2]", "[-x + 2]"] {
+            let held = format!("Find the derivative of 4{factor}.");
+            let explicit = format!("Find the derivative of 4 * {factor}.");
+            assert_eq!(
+                compare_statements(&held, &explicit).as_deref(),
+                Some("heldout_exact_match")
+            );
+        }
+        assert_eq!(
+            compare_statements(
+                "Find the derivative of 4 * (sin(x) + 1)^3.",
+                "Find the derivative of 4 * [sin(x) + 1]^3."
+            )
+            .as_deref(),
+            Some("heldout_notation_unverified")
+        );
+        assert_eq!(
+            compare_statements("Find f(4) [1].", "Find f(4) * [1]."),
+            None
+        );
+        assert_eq!(
+            compare_statements(
+                "Find the derivative of 4[1].",
+                "Find the derivative of 4 * [1]."
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn equal_decimal_values_match_but_distinct_values_do_not() {
+        let prompt = "Use the derivative definition for x^2 and explain the steps used to evaluate the derivative at x = -1.";
+        for spelling in ["-1.0", "-1.000"] {
+            assert_eq!(
+                compare_statements(prompt, &prompt.replace("-1", spelling)).as_deref(),
+                Some("heldout_exact_match")
+            );
+        }
+        assert_eq!(
+            compare_statements(prompt, &prompt.replace("-1", "-.1")),
+            None
+        );
+        let fractional = prompt.replace("-1", "-0.25");
+        assert_eq!(
+            compare_statements(&fractional, &fractional.replace("0.25", ".2500")).as_deref(),
+            Some("heldout_exact_match")
+        );
+    }
+
+    #[test]
+    fn standalone_precision_instruction_does_not_change_the_problem() {
+        let statement = "Differentiate the polynomial f(x) = x^3 at x = 1. Explain which rule applies and describe how the exponent changes. Show each step of the calculation in order, write the simplified expression, and check the result by explaining how the requested evaluation point enters the calculation.";
+        let edited = format!("{statement} Use 0.01 precision.");
+        assert_eq!(
+            compare_statements(statement, &edited).as_deref(),
+            Some("heldout_near_match")
+        );
+        assert_eq!(
+            compare_statements(statement, &edited.replace("x = 1", "x = .1")),
+            None
+        );
+    }
+
+    #[test]
+    fn delimiter_only_function_edits_require_review() {
+        for (held, candidate) in [("sin(x)", "sin[x]"), ("f(sin(x))", "f((sin(x)))")] {
+            let prompt = format!("Find the derivative of {held}.");
+            let edited = format!("Find the derivative of {candidate}.");
+            assert_eq!(
+                compare_statements(&prompt, &edited).as_deref(),
+                Some("heldout_notation_unverified")
+            );
+            let different = edited.replace("sin", "cos");
+            assert_eq!(compare_statements(&prompt, &different), None);
+        }
+    }
+
+    #[test]
+    fn a_single_grouped_variable_product_is_held_for_review() {
+        let plain = "Find the derivative of 4*x.";
+        for grouped in [
+            "Find the derivative of 4*(x).",
+            "Find the derivative of 4(x).",
+        ] {
+            assert_eq!(
+                compare_statements(plain, grouped).as_deref(),
+                Some("heldout_notation_unverified"),
+                "{grouped}"
+            );
+        }
+    }
+
+    #[test]
+    fn nested_calls_with_a_small_prose_edit_are_held_for_review() {
+        let held = "Differentiate f(sin(x)) and explain where the chain rule applies. Show every intermediate step in order, simplify the derivative, and review the final result carefully. Identify the inner and outer functions, then describe how their individual derivatives contribute to the final calculation before writing your explanation.";
+        let edited = held
+            .replace("f(sin(x))", "f((sin(x)))")
+            .replace("final result", "final answer");
+        assert_eq!(
+            compare_statements(held, &edited).as_deref(),
+            Some("heldout_notation_unverified")
+        );
+        assert_eq!(
+            compare_statements(held, &edited.replace("f((", "g((")),
+            None
+        );
+    }
+
+    #[test]
+    fn evaluation_at_the_point_retains_the_value() {
+        let held = "Differentiate f(x) = x^3 at the point 0.1 and explain where the power rule applies. Show every intermediate step in order, simplify the derivative, and review the final result carefully. Describe the role of the exponent and the coefficient in each line, then explain how to use the same reasoning at a new evaluation point.";
+        for changed in ["0.2", "-0.1"] {
+            assert_eq!(
+                compare_statements(held, &held.replace("0.1", changed)),
+                None
+            );
+        }
+        assert_eq!(
+            compare_statements(held, &held.replace("0.1", ".10")).as_deref(),
+            Some("heldout_exact_match")
+        );
+        let negative = held.replace("0.1", "-0.1");
+        assert_eq!(
+            compare_statements(&negative, &negative.replace("-0.1", "-0.2")),
+            None
+        );
+    }
+
+    #[test]
+    fn an_explicit_product_with_a_changed_scope_is_distinct() {
+        let held = "Differentiate 4*(x+1) and explain which part of the expression is multiplied by the constant coefficient.";
+        let different = held.replace("4*(x+1)", "4*x+1");
+        assert_eq!(compare_statements(held, &different), None);
+    }
+
+    #[test]
+    fn whole_document_equality_does_not_override_distinct_decimal_points() {
+        let mut checked = candidate().checked;
+        checked.problem.as_mut().unwrap().statement = "Evaluate f'(x) at x = .1.".into();
+        let row = dedup::fingerprinted(checked);
+        let mut heldout =
+            heldout_with(serde_json::json!({"statement": "Evaluate f'(x) at x = 1."}));
+        let original = dedup::document(&row.checked).replace(".1", "1");
+        heldout.items[0].fingerprint = dedup::fingerprint(&original);
+        assert_eq!(
+            row.fingerprint.document,
+            heldout.items[0].fingerprint.document
+        );
+        assert!(contamination(&row, &heldout).is_none());
     }
 
     #[test]
