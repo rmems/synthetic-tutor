@@ -143,7 +143,7 @@ impl HeldOutItem {
             statement: value
                 .get("statement")
                 .and_then(serde_json::Value::as_str)
-                .map(dedup::fingerprint),
+                .map(dedup::statement_fingerprint),
         }
     }
 }
@@ -225,23 +225,21 @@ fn contamination(row: &dedup::Fingerprinted, heldout: &HeldOut) -> Option<(&'sta
             format!("problem_id {problem_id:?} is held out by {}", item.origin),
         ));
     }
-    if let Some(item) = heldout
-        .items
-        .iter()
-        .find(|item| item.fingerprint.document == row.fingerprint.document)
-    {
+    let statement = row
+        .checked
+        .problem
+        .as_ref()
+        .map(|problem| dedup::statement_fingerprint(&problem.statement));
+    if let Some(item) = heldout.items.iter().find(|item| {
+        item.fingerprint.document == row.fingerprint.document
+            && !poses_different_math(item, statement.as_ref())
+    }) {
         return Some((
             "heldout_exact_match",
             format!("normalized text matches {}", item.origin),
         ));
     }
-    // An identical problem statement under a different `problem_id` still
-    // contaminates; compare statements directly when both records have one.
-    let statement = row
-        .checked
-        .problem
-        .as_ref()
-        .map(|problem| dedup::fingerprint(&problem.statement));
+    // A held-out statement can match even if the problem ID and dialogue differ.
     if let Some(fingerprint) = &statement
         && let Some(item) = heldout.items.iter().find(|item| {
             item.statement
@@ -403,6 +401,73 @@ mod tests {
         }));
         let (code, _) = contamination(&row, &heldout).expect("same problem in Unicode notation");
         assert_eq!(code, "heldout_exact_match");
+    }
+
+    fn compare_statements(held: &str, candidate_text: &str) -> Option<String> {
+        let heldout = heldout_with(serde_json::json!({
+            "problem_id": "invented-heldout",
+            "statement": held,
+        }));
+        let mut checked = candidate().checked;
+        checked.problem.as_mut().unwrap().statement = candidate_text.into();
+        let row = dedup::fingerprinted(checked);
+        let mut rejected = Vec::new();
+        run(vec![row], &heldout, &mut rejected);
+        rejected.pop().map(|row| row.code)
+    }
+
+    #[test]
+    fn leading_decimal_point_changes_the_evaluation_point() {
+        let at_one = "Differentiate the cubic f(x) = x^3 and evaluate its derivative at x = 1.";
+        let at_tenth = at_one.replace("x = 1", "x = .1");
+        assert_eq!(compare_statements(at_one, &at_tenth), None);
+        assert_eq!(
+            compare_statements(&at_tenth.replace(".1", "0.1"), &at_tenth).as_deref(),
+            Some("heldout_exact_match")
+        );
+    }
+
+    #[test]
+    fn numeric_grouped_products_match_without_erasing_the_power_base() {
+        let prompt = "Differentiate the function r(x) = 4(x + 1)^3, then explain how the exponent and the coefficient contribute to the derivative.";
+        for spelling in ["4 * (x + 1)^3", "4 \u{00d7} (x + 1)^3"] {
+            let candidate = prompt.replace("4(x + 1)^3", spelling);
+            assert_eq!(
+                compare_statements(prompt, &candidate).as_deref(),
+                Some("heldout_exact_match")
+            );
+        }
+        assert_eq!(
+            compare_statements(prompt, &prompt.replace("4(x + 1)^3", "4*x + 1^3")),
+            None
+        );
+    }
+
+    #[test]
+    fn possible_function_calls_are_not_canonicalized_as_multiplication() {
+        let prompt = "Differentiate the function g(x + 1) and explain how the argument changes before evaluating the result.";
+        for distinct in ["g * (x + 1)", "g(x) + 1"] {
+            assert_eq!(
+                compare_statements(prompt, &prompt.replace("g(x + 1)", distinct)),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn whole_document_equality_does_not_override_distinct_decimal_points() {
+        let mut checked = candidate().checked;
+        checked.problem.as_mut().unwrap().statement = "Evaluate f'(x) at x = .1.".into();
+        let row = dedup::fingerprinted(checked);
+        let mut heldout =
+            heldout_with(serde_json::json!({"statement": "Evaluate f'(x) at x = 1."}));
+        let original = dedup::document(&row.checked).replace(".1", "1");
+        heldout.items[0].fingerprint = dedup::fingerprint(&original);
+        assert_eq!(
+            row.fingerprint.document,
+            heldout.items[0].fingerprint.document
+        );
+        assert!(contamination(&row, &heldout).is_none());
     }
 
     #[test]
