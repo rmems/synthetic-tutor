@@ -171,6 +171,7 @@ fn registry_links_current_math_evidence_and_keeps_runtime_examples_planned() {
     assert_eq!(math.evidence.as_deref(), Some(evidence));
     assert!(root.join(evidence).is_file());
     assert!(math.has_existing_evidence());
+    assert_eq!(math.id, "math.product_rule");
     assert_eq!(math.topic, "calculus.derivatives.product_rule");
     assert_eq!(math.verifier, "rust.step_replay");
     assert!(matches!(math.objective, Objective::Sft));
