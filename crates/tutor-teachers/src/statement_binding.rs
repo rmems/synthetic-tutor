@@ -89,24 +89,27 @@ fn decimal_equals_integer(decimal: &str, expected: i64) -> Option<bool> {
         b'+' => (false, &decimal[1..]),
         _ => (false, decimal),
     };
-    let (whole, fraction) = unsigned.split_once('.').unwrap_or((unsigned, "0"));
-    if unsigned.is_empty()
-        || fraction.is_empty()
-        || !whole
-            .bytes()
-            .chain(fraction.bytes())
-            .all(|byte| byte.is_ascii_digit())
-    {
-        return None;
+    let (whole, fraction) = decimal_digits(unsigned)?;
+    if fraction.bytes().any(|byte| byte != b'0') {
+        return Some(false);
     }
     let magnitude = whole.trim_start_matches('0');
-    let integral = fraction.bytes().all(|byte| byte == b'0');
     if magnitude.is_empty() {
-        return Some(integral && expected == 0);
+        return Some(expected == 0);
     }
-    Some(
-        integral
-            && negative == expected.is_negative()
-            && magnitude == expected.unsigned_abs().to_string(),
-    )
+    let expected_magnitude = expected.unsigned_abs().to_string();
+    Some((negative, magnitude) == (expected.is_negative(), expected_magnitude.as_str()))
+}
+
+fn decimal_digits(unsigned: &str) -> Option<(&str, &str)> {
+    let (whole, fraction) = match unsigned.split_once('.') {
+        Some((whole, fraction)) if !fraction.is_empty() => (whole, fraction),
+        None if !unsigned.is_empty() => (unsigned, ""),
+        _ => return None,
+    };
+    whole
+        .bytes()
+        .chain(fraction.bytes())
+        .all(|byte| byte.is_ascii_digit())
+        .then_some((whole, fraction))
 }
