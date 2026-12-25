@@ -11,7 +11,7 @@
     "cases": {
       "cpt": [
         {
-          "id": "long-worked-document",
+          "id": "guided-dialogue",
           "spans": [
             {"role": "template", "tokens": 1},
             {"role": "document", "tokens": 9},
