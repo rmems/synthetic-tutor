@@ -391,7 +391,7 @@ fn explicit_numeric_group_factor(tokens: &[&str], star: usize) -> bool {
     let Some(number) = star.checked_sub(1) else {
         return false;
     };
-    if !unsigned_number(tokens[number]) || tokens.get(star + 1) != Some(&"(") {
+    if !unsigned_number(tokens[number]) || !starts_factor_group(&tokens[star + 1..]) {
         return false;
     }
     // Leave power and division contexts unverified. Never remove a star
@@ -400,6 +400,16 @@ fn explicit_numeric_group_factor(tokens: &[&str], star: usize) -> bool {
     !before_number
         .iter()
         .any(|token| matches!(*token, "/" | "^"))
+}
+
+fn starts_factor_group(after_star: &[&str]) -> bool {
+    match after_star {
+        ["(", ..] => true,
+        // A lone bracketed number could be a citation. Recognize only a
+        // group with an arithmetic operator immediately after its first term.
+        ["[", _, "+" | "-" | "*" | "/" | "^", ..] => true,
+        _ => false,
+    }
 }
 
 /// Word [`SHINGLE_WORDS`]-shingle set of a normalized document. Documents
