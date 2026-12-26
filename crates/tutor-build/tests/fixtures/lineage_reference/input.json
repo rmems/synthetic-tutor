@@ -1,0 +1,13 @@
+{
+  "train_reuse_roots": ["reuse-document"],
+  "rows": [
+    {"id":"collision-dialogue","parent":"collision-solution","objective":"sft","expression":"u = z² − 7","frozen_split":null,"held_out":true},
+    {"id":"conflict-document","parent":null,"objective":"cpt","expression":"v = z + 8","frozen_split":"train"},
+    {"id":"negative-dialogue","parent":null,"objective":"sft","expression":"w = z - 6","frozen_split":"validation"},
+    {"id":"reuse-dialogue","parent":"reuse-document","objective":"sft","expression":"w = z + 6","frozen_split":null},
+    {"id":"collision-solution","parent":"collision-document","objective":"cpt","expression":"u = z^2 - 7","frozen_split":null},
+    {"id":"conflict-dialogue","parent":"conflict-document","objective":"sft","expression":"v = z + 8","frozen_split":"test"},
+    {"id":"collision-document","parent":null,"objective":"cpt","expression":"u=z^2-7","frozen_split":"train"},
+    {"id":"reuse-document","parent":null,"objective":"cpt","expression":"w = z + 6","frozen_split":"train"}
+  ]
+}
