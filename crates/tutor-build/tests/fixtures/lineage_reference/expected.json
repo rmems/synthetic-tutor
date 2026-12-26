@@ -1,7 +1,13 @@
 {
-  "unique_retained_problems": 2,
+  "unique_retained_problems": 3,
   "reused_train_lineages": 1,
   "lineages": {
+    "unfrozen-dialogue-10": {
+      "decision": {"status":"retain","split":"validation"},
+      "members": {
+        "unfrozen-dialogue-10": {"objective":"sft","expression":"r = z + 11","frozen_split":null}
+      }
+    },
     "collision-document": {
       "decision": {"status":"held_out"},
       "members": {
