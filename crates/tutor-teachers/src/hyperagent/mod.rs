@@ -12,6 +12,9 @@ use crate::{Error, sha256};
 
 mod artifact;
 mod pack;
+mod pilot_admission;
+
+pub use pilot_admission::{PilotAdmission, check_pilot_admission};
 
 pub use pack::{BaselinePaths, export_task_pack};
 

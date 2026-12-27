@@ -4,8 +4,8 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use tutor_teachers::{
-    BaselinePaths, Error, TeacherConfig, export_task_pack, import_task_pack, mock_smoke,
-    prepare_request, replay_response, synthetic_response,
+    BaselinePaths, Error, PilotAdmission, TeacherConfig, check_pilot_admission, export_task_pack,
+    import_task_pack, mock_smoke, prepare_request, replay_response, synthetic_response,
 };
 
 #[derive(Parser)]
@@ -43,6 +43,13 @@ enum Command {
         manifest: PathBuf,
         #[arg(long)]
         out: PathBuf,
+    },
+    /// Hold typed held-out overlap or unverified rows in an offline task-pack check.
+    CheckPilotAdmission {
+        #[arg(long)]
+        task_pack: PathBuf,
+        #[arg(long)]
+        heldout_problems: PathBuf,
     },
     /// Emit an unsent, versioned fixture request for a later Hermes-owned call.
     PrepareRequest {
@@ -130,6 +137,16 @@ fn run() -> Result<ExitCode, Error> {
             let report = import_task_pack(&task_pack, &artifact, &manifest, &out)?;
             print_report(&report)?;
             return Ok(ExitCode::from(2));
+        }
+        Command::CheckPilotAdmission {
+            task_pack,
+            heldout_problems,
+        } => {
+            let result = check_pilot_admission(&task_pack, &heldout_problems)?;
+            print_report(&serde_json::json!({"result": result, "admitted": false}))?;
+            if result != PilotAdmission::NoTypedOverlap {
+                return Ok(ExitCode::from(2));
+            }
         }
         Command::PrepareRequest { config, out } => {
             let config = read_optional_config(config)?;

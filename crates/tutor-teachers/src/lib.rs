@@ -12,7 +12,9 @@ mod statement_binding;
 
 pub use config::{Provider, TeacherConfig};
 pub use handoff::{prepare_request, replay_response, synthetic_response};
-pub use hyperagent::{BaselinePaths, export_task_pack, import_task_pack};
+pub use hyperagent::{
+    BaselinePaths, PilotAdmission, check_pilot_admission, export_task_pack, import_task_pack,
+};
 pub use smoke::mock_smoke;
 pub use statement_binding::{StatementBinding, audit_pilot_statement};
 

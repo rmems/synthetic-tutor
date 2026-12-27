@@ -4,28 +4,36 @@ use tutor_generate::student::{AttemptSpec, simulate};
 use tutor_schema::{DialogueRow, Problem};
 use tutor_schema::{MisconceptionId, Persistence};
 
-fn baseline() -> (Problem, AttemptSpec, DialogueRow) {
+fn chain_problem(seed: u64, point: i64) -> Problem {
+    let inner = 1 + 2 * point;
+    let outer_slope = 2 * inner;
+    let answer = outer_slope * 2;
     let raw = json!({
         "schema_version": 1,
-        "problem_id": "chain_rule_at_point/v1/seed-7",
+        "problem_id": format!("chain_rule_at_point/v1/seed-{seed}"),
         "topic": "calculus.derivatives.chain_rule",
         "generator": {"name": "chain_rule_at_point", "version": 1, "language": "julia",
-                      "runtime_version": "fixture", "seed": 7},
-        "statement": "For h(x) = (1 + 2x)^2, find h'(1).",
-        "parameters": {"kind": "chain_rule_at_point", "outer": [0,0,1], "inner": [1,2], "point": 1},
+                      "runtime_version": "fixture", "seed": seed},
+        "statement": format!("Let p(x) = x^2 and q(x) = 2x + 1. If h(x) = p(q(x)), compute h'({point})."),
+        "parameters": {"kind": "chain_rule_at_point", "outer": [0,0,1], "inner": [1,2], "point": point},
         "difficulty": {"max_degree": 2, "coefficient_bound": 9, "point_bound": 5},
-        "answer": {"kind": "integer", "value": 12},
+        "answer": {"kind": "integer", "value": answer},
         "steps": [
-            {"kind": "evaluate_polynomial", "coefficients": [1,2], "point": 1, "value": 3},
+            {"kind": "evaluate_polynomial", "coefficients": [1,2], "point": point, "value": inner},
             {"kind": "differentiate_polynomial", "input": [0,0,1], "output": [0,2]},
             {"kind": "differentiate_polynomial", "input": [1,2], "output": [2]},
-            {"kind": "evaluate_polynomial", "coefficients": [0,2], "point": 3, "value": 6},
-            {"kind": "evaluate_polynomial", "coefficients": [2], "point": 1, "value": 2},
-            {"kind": "multiply", "factors": [6,2], "value": 12}
+            {"kind": "evaluate_polynomial", "coefficients": [0,2], "point": inner, "value": outer_slope},
+            {"kind": "evaluate_polynomial", "coefficients": [2], "point": point, "value": 2},
+            {"kind": "multiply", "factors": [outer_slope,2], "value": answer}
         ],
         "misconception_ids": ["derivatives.chain_rule"]
     });
-    let problem = tutor_verify::verify(&Problem::from_value(raw).unwrap()).unwrap();
+    tutor_verify::verify(&Problem::from_value(raw).unwrap()).unwrap()
+}
+
+fn baseline() -> (Problem, AttemptSpec, DialogueRow) {
+    let problem = chain_problem(7, 1);
+
     let spec = AttemptSpec {
         correct: Some(false),
         misconception: Some(MisconceptionId::DerivativesChainRule),
@@ -108,6 +116,20 @@ impl ImportFixture {
         }
     }
 
+    fn check_pilot(&self, heldout: &[Problem]) -> PilotAdmission {
+        let root = self.root.path();
+        let path = root.join("typed-heldout.json");
+        std::fs::write(&path, serde_json::to_vec(heldout).unwrap()).unwrap();
+        check_pilot_admission(&root.join("pack.json"), &path).unwrap()
+    }
+
+    fn edit_pack(&self, edit: impl FnOnce(&mut Value)) {
+        let path = self.root.path().join("pack.json");
+        let mut pack: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        edit(&mut pack);
+        std::fs::write(path, serde_json::to_vec(&pack).unwrap()).unwrap();
+    }
+
     fn import(&self, artifact: &Value, manifest: &Value) -> Result<Value, Error> {
         let root = self.root.path();
         let artifact_path = root.join("artifact.json");
@@ -121,6 +143,75 @@ impl ImportFixture {
             &root.join("quarantine"),
         )
     }
+}
+
+#[test]
+fn pilot_holds_copies_under_other_problem_ids() {
+    let fixture = ImportFixture::new();
+    let heldout = chain_problem(8, 1);
+    assert_ne!(fixture.problem.problem_id, heldout.problem_id);
+    assert_eq!(
+        fixture.check_pilot(std::slice::from_ref(&heldout)),
+        PilotAdmission::HeldOutOverlap
+    );
+
+    fixture.edit_pack(|pack| {
+        let question = &mut pack["dialogue"]["turns"][1]["content"];
+        *question = json!(question.as_str().unwrap().replace("h'(1).", "h'(+001.00)."));
+    });
+    assert_eq!(
+        fixture.check_pilot(&[heldout]),
+        PilotAdmission::HeldOutOverlap
+    );
+
+    assert_eq!(
+        fixture.check_pilot(&[chain_problem(9, 2)]),
+        PilotAdmission::NoTypedOverlap
+    );
+}
+
+#[test]
+fn unsupported_pilot_rows_are_held_even_with_a_valid_reference() {
+    let heldout = [chain_problem(8, 2)];
+    let fixture = ImportFixture::new();
+    fixture.edit_pack(|pack| {
+        let question = &mut pack["dialogue"]["turns"][1]["content"];
+        *question = json!(question.as_str().unwrap().replace("p(q(x))", "p[q(x)]"));
+    });
+    assert_eq!(fixture.check_pilot(&heldout), PilotAdmission::Unverified);
+
+    let fixture = ImportFixture::new();
+    fixture.edit_pack(|pack| {
+        assert!(
+            pack["problem"]
+                .as_object_mut()
+                .unwrap()
+                .remove("verification")
+                .is_some()
+        );
+    });
+    assert_eq!(fixture.check_pilot(&heldout), PilotAdmission::Unverified);
+}
+
+#[test]
+fn pilot_holds_when_typed_reference_coverage_cannot_be_checked() {
+    let fixture = ImportFixture::new();
+    assert_eq!(fixture.check_pilot(&[]), PilotAdmission::Unverified);
+    let mut unsupported = chain_problem(8, 2);
+    unsupported.statement = "Compute the derivative of the composition.".into();
+    assert_eq!(
+        fixture.check_pilot(&[chain_problem(9, 3), unsupported.clone()]),
+        PilotAdmission::Unverified
+    );
+    let overlap = chain_problem(10, 1);
+    assert_eq!(
+        fixture.check_pilot(&[unsupported.clone(), overlap.clone()]),
+        PilotAdmission::HeldOutOverlap
+    );
+    assert_eq!(
+        fixture.check_pilot(&[overlap, unsupported]),
+        PilotAdmission::HeldOutOverlap
+    );
 }
 
 #[test]

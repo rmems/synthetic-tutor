@@ -10,4 +10,4 @@ The function renders both polynomials from typed coefficients and checks the sou
 cargo test --offline --locked -p tutor-teachers --test statement_binding
 ```
 
-Refs [#20](https://github.com/rmems/synthetic-tutor/issues/20#issuecomment-8054469037) and [#41](https://github.com/rmems/synthetic-tutor/issues/41). The audit has no import, export, generation, or admission caller. The held-out matcher work, production verification and coverage, rights clearance, and release QA remain open.
+Refs [#20](https://github.com/rmems/synthetic-tutor/issues/20#issuecomment-8054469037) and [#41](https://github.com/rmems/synthetic-tutor/issues/41). The [offline admission preflight](pilot-offline-admission.md) uses the audit for typed held-out overlap. The production import, generation, and export paths remain separate. The held-out matcher work, production verification and coverage, rights clearance, and release QA remain open.
