@@ -438,3 +438,13 @@ fn positional_difficulty_in_heldout_reference_is_unverified() {
         PilotAdmission::Unverified
     );
 }
+
+#[test]
+fn positional_difficulty_in_candidate_is_unverified() {
+    let fixture = ImportFixture::new();
+    fixture.edit_pack(|pack| pack["problem"]["difficulty"] = json!([2, 9, 5]));
+    assert_eq!(
+        fixture.check_pilot(&[chain_problem(8, 2)]),
+        PilotAdmission::Unverified
+    );
+}

@@ -33,10 +33,10 @@ pub fn check_pilot_admission(
     task_pack: &Path,
     heldout_problems: &Path,
 ) -> Result<PilotAdmission, Error> {
-    let pack = read(task_pack)?;
+    let raw_pack = read(task_pack)?;
     let references = read(heldout_problems)?;
     let (Some(pack), Ok(references)) = (
-        parse_object::<TaskPack>(&pack),
+        parse_object::<TaskPack>(&raw_pack),
         serde_json::from_str::<Vec<&RawValue>>(&references),
     ) else {
         return Ok(PilotAdmission::Unverified);
@@ -44,6 +44,14 @@ pub fn check_pilot_admission(
 
     let schema = serde_json::from_str(include_str!("../../../../schemas/problem.schema.json"))?;
     let validator = jsonschema::validator_for(&schema)?;
+    // The typed decode catches duplicate fields, but can accept positional structs.
+    let original: serde_json::Value = serde_json::from_str(&raw_pack)?;
+    if !original
+        .get("problem")
+        .is_some_and(|problem| validator.is_valid(problem))
+    {
+        return Ok(PilotAdmission::Unverified);
+    }
     Ok(compare(&pack, &references, &validator))
 }
 
