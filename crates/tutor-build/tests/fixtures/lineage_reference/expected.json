@@ -1,0 +1,40 @@
+{
+  "unique_retained_problems": 3,
+  "reused_train_lineages": 1,
+  "lineages": {
+    "unfrozen-dialogue-10": {
+      "decision": {"status":"retain","split":"validation"},
+      "members": {
+        "unfrozen-dialogue-10": {"objective":"sft","expression":"r = z + 11","frozen_split":null}
+      }
+    },
+    "collision-document": {
+      "decision": {"status":"held_out"},
+      "members": {
+        "collision-dialogue": {"objective":"sft","expression":"u = z² − 7","frozen_split":null},
+        "collision-document": {"objective":"cpt","expression":"u=z^2-7","frozen_split":"train"},
+        "collision-solution": {"objective":"cpt","expression":"u = z^2 - 7","frozen_split":null}
+      }
+    },
+    "conflict-document": {
+      "decision": {"status":"frozen_conflict"},
+      "members": {
+        "conflict-dialogue": {"objective":"sft","expression":"v = z + 8","frozen_split":"test"},
+        "conflict-document": {"objective":"cpt","expression":"v = z + 8","frozen_split":"train"}
+      }
+    },
+    "negative-dialogue": {
+      "decision": {"status":"retain","split":"validation"},
+      "members": {
+        "negative-dialogue": {"objective":"sft","expression":"w = z - 6","frozen_split":"validation"}
+      }
+    },
+    "reuse-document": {
+      "decision": {"status":"train_only_reuse","split":"train"},
+      "members": {
+        "reuse-dialogue": {"objective":"sft","expression":"w = z + 6","frozen_split":null},
+        "reuse-document": {"objective":"cpt","expression":"w = z + 6","frozen_split":"train"}
+      }
+    }
+  }
+}
