@@ -34,7 +34,14 @@ enum Objective {
 #[derive(Deserialize)]
 struct FixtureGroup {
     profile: Profile,
-    cases: BTreeMap<Objective, Vec<Case>>,
+    cases: FixtureCases,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FixtureCases {
+    cpt: Option<Vec<Case>>,
+    sft: Option<Vec<Case>>,
 }
 
 #[derive(Deserialize)]
@@ -188,8 +195,9 @@ fn report_fixture(fixture: Vec<FixtureGroup>) -> io::Result<Report> {
                 "duplicate tokenizer revision in toy fixture",
             ));
         }
-        let objectives = cases
+        let objectives = [(Objective::Cpt, cases.cpt), (Objective::Sft, cases.sft)]
             .into_iter()
+            .filter_map(|(objective, cases)| cases.map(|cases| (objective, cases)))
             .map(|(objective, cases)| {
                 let report = report_objective(objective, cases, &profile)?;
                 Ok((objective, report))
@@ -281,7 +289,8 @@ mod tests {
         let mut groups: Vec<FixtureGroup> = serde_json::from_str(FIXTURE).unwrap();
         groups[0]
             .cases
-            .get_mut(&Objective::Sft)
+            .sft
+            .as_mut()
             .unwrap()
             .retain(|case| case.spans.is_none());
         let report = report_fixture(groups).unwrap();
@@ -291,14 +300,22 @@ mod tests {
     }
 
     #[test]
+    fn repeated_objective_keys_are_rejected() {
+        let error = serde_json::from_str::<FixtureCases>(r#"{"sft":[],"sft":[]}"#)
+            .err()
+            .expect("duplicate objective key");
+        assert!(error.to_string().contains("duplicate field"));
+    }
+
+    #[test]
     fn duplicate_cases_and_invalid_objective_roles_are_rejected() {
         let mut groups: Vec<FixtureGroup> = serde_json::from_str(FIXTURE).unwrap();
-        let cases = groups[0].cases.get_mut(&Objective::Sft).unwrap();
+        let cases = groups[0].cases.sft.as_mut().unwrap();
         cases[1].id = cases[0].id.clone();
         assert!(report_fixture(groups).is_err());
 
         let mut groups: Vec<FixtureGroup> = serde_json::from_str(FIXTURE).unwrap();
-        let cases = groups[0].cases.get_mut(&Objective::Sft).unwrap();
+        let cases = groups[0].cases.sft.as_mut().unwrap();
         cases[0].spans.as_mut().unwrap()[0].role = Role::Document;
         assert!(report_fixture(groups).is_err());
     }
