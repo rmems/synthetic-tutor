@@ -42,7 +42,9 @@ pub fn check_pilot_admission(
         return Ok(PilotAdmission::Unverified);
     };
 
-    Ok(compare(&pack, &references))
+    let schema = serde_json::from_str(include_str!("../../../../schemas/problem.schema.json"))?;
+    let validator = jsonschema::validator_for(&schema)?;
+    Ok(compare(&pack, &references, &validator))
 }
 
 fn parse_object<T: DeserializeOwned>(input: &str) -> Option<T> {
@@ -52,21 +54,30 @@ fn parse_object<T: DeserializeOwned>(input: &str) -> Option<T> {
     serde_json::from_str(input).ok()
 }
 
-fn bound_reference(raw: &RawValue) -> Option<Problem> {
+fn bound_reference(raw: &RawValue, validator: &jsonschema::Validator) -> Option<Problem> {
     let problem: Problem = parse_object(raw.get())?;
+    // Check the original shape after strict decoding, which rejects duplicate keys.
+    let value = serde_json::from_str(raw.get()).ok()?;
+    if !validator.is_valid(&value) {
+        return None;
+    }
     (audit_pilot_statement(&problem, &problem.problem_id, &problem.statement)
         == StatementBinding::Bound)
         .then_some(problem)
 }
 
-fn compare(pack: &TaskPack, references: &[&RawValue]) -> PilotAdmission {
+fn compare(
+    pack: &TaskPack,
+    references: &[&RawValue],
+    validator: &jsonschema::Validator,
+) -> PilotAdmission {
     if !candidate_is_bound(pack) || references.is_empty() {
         return PilotAdmission::Unverified;
     }
 
     let mut unverified_reference = false;
     for raw in references {
-        let Some(held) = bound_reference(raw) else {
+        let Some(held) = bound_reference(raw, validator) else {
             unverified_reference = true;
             continue;
         };

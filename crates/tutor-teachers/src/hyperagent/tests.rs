@@ -424,3 +424,17 @@ fn roster_requires_exact_displayed_labels() {
         );
     }
 }
+
+#[test]
+fn positional_difficulty_in_heldout_reference_is_unverified() {
+    let fixture = ImportFixture::new();
+    let root = fixture.root.path();
+    let heldout = root.join("positional-heldout.json");
+    let mut reference = serde_json::to_value(chain_problem(8, 2)).unwrap();
+    reference["difficulty"] = json!([2, 9, 5]);
+    std::fs::write(&heldout, json!([reference]).to_string()).unwrap();
+    assert_eq!(
+        check_pilot_admission(&root.join("pack.json"), &heldout).unwrap(),
+        PilotAdmission::Unverified
+    );
+}
