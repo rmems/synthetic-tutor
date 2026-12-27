@@ -1,0 +1,159 @@
+{
+  "schema_version": 1,
+  "tracks": [
+    "v1.mathematics",
+    "v2.ai_ml_data",
+    "v2.software_engineering",
+    "v2.systems_gpu",
+    "v2.scientific_computing",
+    "v2.platform_extensions"
+  ],
+  "topics": [
+    {
+      "id": "calculus.derivatives.power_rule",
+      "aliases": [],
+      "track": "v1.mathematics",
+      "prerequisites": [
+        "calculus.derivatives.definition",
+        "algebra.exponent_rules"
+      ]
+    },
+    {
+      "id": "calculus.derivatives.product_rule",
+      "aliases": [
+        "derivative_product_rule"
+      ],
+      "track": "v1.mathematics",
+      "prerequisites": [
+        "calculus.derivatives.power_rule"
+      ]
+    },
+    {
+      "id": "ml.tensor_shapes",
+      "aliases": [
+        "tensor_shapes"
+      ],
+      "track": "v2.ai_ml_data",
+      "prerequisites": []
+    },
+    {
+      "id": "data.sql.joins",
+      "aliases": [
+        "sql_joins"
+      ],
+      "track": "v2.ai_ml_data",
+      "prerequisites": []
+    },
+    {
+      "id": "calculus.derivatives.definition",
+      "aliases": [],
+      "track": "v1.mathematics",
+      "prerequisites": [
+        "limits.limit_evaluation",
+        "limits.limit_existence"
+      ]
+    },
+    {
+      "id": "algebra.exponent_rules",
+      "aliases": [],
+      "track": "v1.mathematics",
+      "prerequisites": []
+    },
+    {
+      "id": "limits.limit_evaluation",
+      "aliases": [],
+      "track": "v1.mathematics",
+      "prerequisites": [
+        "functions.function_notation"
+      ]
+    },
+    {
+      "id": "limits.limit_existence",
+      "aliases": [],
+      "track": "v1.mathematics",
+      "prerequisites": [
+        "limits.one_sided_limits"
+      ]
+    },
+    {
+      "id": "functions.function_notation",
+      "aliases": [],
+      "track": "v1.mathematics",
+      "prerequisites": [
+        "algebra.linear_equations"
+      ]
+    },
+    {
+      "id": "limits.one_sided_limits",
+      "aliases": [],
+      "track": "v1.mathematics",
+      "prerequisites": [
+        "limits.limit_evaluation"
+      ]
+    },
+    {
+      "id": "algebra.linear_equations",
+      "aliases": [],
+      "track": "v1.mathematics",
+      "prerequisites": [
+        "algebra.combining_like_terms"
+      ]
+    },
+    {
+      "id": "algebra.combining_like_terms",
+      "aliases": [],
+      "track": "v1.mathematics",
+      "prerequisites": []
+    }
+  ],
+  "implementations": [
+    {
+      "id": "math.product_rule",
+      "topic": "calculus.derivatives.product_rule",
+      "language": "math",
+      "framework": null,
+      "version": null,
+      "runtime": null,
+      "verifier": "rust.step_replay",
+      "objective": "sft",
+      "status": "existing",
+      "evidence": "docs/derivative-pilot-readiness.md"
+    },
+    {
+      "id": "numpy.tensor_shapes",
+      "topic": "ml.tensor_shapes",
+      "language": "python",
+      "framework": "numpy",
+      "version": null,
+      "runtime": "cpython",
+      "verifier": "planned.array_shape_reference",
+      "objective": "sft",
+      "status": "planned",
+      "evidence": null
+    },
+    {
+      "id": "pytorch.tensor_shapes",
+      "topic": "ml.tensor_shapes",
+      "language": "python",
+      "framework": "pytorch",
+      "version": null,
+      "runtime": "cpython",
+      "verifier": "planned.tensor_shape_reference",
+      "objective": "sft",
+      "status": "planned",
+      "evidence": null
+    },
+    {
+      "id": "sqlite.joins",
+      "topic": "data.sql.joins",
+      "language": "sql",
+      "framework": null,
+      "version": null,
+      "runtime": "sqlite",
+      "verifier": "planned.expected_rows",
+      "objective": "sft",
+      "status": "planned",
+      "evidence": null
+    }
+  ]
+}
