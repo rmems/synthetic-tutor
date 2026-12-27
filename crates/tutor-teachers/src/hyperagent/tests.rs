@@ -448,3 +448,25 @@ fn positional_difficulty_in_candidate_is_unverified() {
         PilotAdmission::Unverified
     );
 }
+
+#[test]
+fn malformed_original_dialogue_is_unverified() {
+    let fixture = ImportFixture::new();
+    let path = fixture.root.path().join("pack.json");
+    let original = std::fs::read_to_string(&path).unwrap();
+    let heldout = [chain_problem(8, 2)];
+    let mut positional: Value = serde_json::from_str(&original).unwrap();
+    positional["dialogue"]["provenance"]["generator"] = json!(["fixture", 1]);
+
+    for input in [
+        positional.to_string(),
+        original.replace(
+            r#""name": "fixture","#,
+            r#""name": "fixture", "name": "fixture","#,
+        ),
+    ] {
+        assert_ne!(input, original);
+        std::fs::write(&path, input).unwrap();
+        assert_eq!(fixture.check_pilot(&heldout), PilotAdmission::Unverified);
+    }
+}

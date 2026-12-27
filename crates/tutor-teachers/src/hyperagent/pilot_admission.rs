@@ -52,6 +52,10 @@ pub fn check_pilot_admission(
     {
         return Ok(PilotAdmission::Unverified);
     }
+    let dialogue_validator = jsonschema::validator_for(&tutor_schema::dialogue_json_schema())?;
+    if !dialogue_validator.is_valid(&original["dialogue"]) {
+        return Ok(PilotAdmission::Unverified);
+    }
     Ok(compare(&pack, &references, &validator))
 }
 
