@@ -1,0 +1,83 @@
+[
+  {
+    "profile": {
+      "tokenizer": "invented-tokenizer",
+      "revision": "toy-a",
+      "template": "invented-template-a",
+      "special_tokens": ["<toy-start>", "<toy-turn>", "<toy-pad>"],
+      "max_length": 8,
+      "truncation": "keep_prefix"
+    },
+    "cases": {
+      "cpt": [
+        {
+          "id": "guided-dialogue",
+          "spans": [
+            {"role": "template", "tokens": 1},
+            {"role": "document", "tokens": 9},
+            {"role": "template", "tokens": 1}
+          ]
+        },
+        {
+          "id": "short-worked-document",
+          "spans": [
+            {"role": "template", "tokens": 1},
+            {"role": "document", "tokens": 4},
+            {"role": "template", "tokens": 1}
+          ]
+        }
+      ],
+      "sft": [
+        {
+          "id": "guided-dialogue",
+          "spans": [
+            {"role": "template", "tokens": 1},
+            {"role": "student", "tokens": 3},
+            {"role": "template", "tokens": 1},
+            {"role": "tutor", "tokens": 4}
+          ]
+        },
+        {
+          "id": "tutor-turn-truncated-away",
+          "spans": [
+            {"role": "template", "tokens": 1},
+            {"role": "student", "tokens": 7},
+            {"role": "template", "tokens": 1},
+            {"role": "tutor", "tokens": 2}
+          ]
+        },
+        {
+          "id": "short-dialogue",
+          "spans": [
+            {"role": "template", "tokens": 1},
+            {"role": "student", "tokens": 2},
+            {"role": "tutor", "tokens": 2}
+          ]
+        },
+        {"id": "count-unavailable", "spans": null}
+      ]
+    }
+  },
+  {
+    "profile": {
+      "tokenizer": "invented-tokenizer",
+      "revision": "toy-b",
+      "template": "invented-template-b",
+      "special_tokens": ["<toy-start-b>", "<toy-pad-b>"],
+      "max_length": 6,
+      "truncation": "keep_prefix"
+    },
+    "cases": {
+      "sft": [
+        {
+          "id": "guided-dialogue",
+          "spans": [
+            {"role": "template", "tokens": 1},
+            {"role": "student", "tokens": 2},
+            {"role": "tutor", "tokens": 3}
+          ]
+        }
+      ]
+    }
+  }
+]
