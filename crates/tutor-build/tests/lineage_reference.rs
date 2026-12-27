@@ -204,3 +204,18 @@ fn a_reuse_marker_never_overrides_a_non_train_frozen_split() {
         Some(Split::Validation)
     );
 }
+
+#[test]
+fn unapproved_train_pair_stays_excluded() {
+    let mut fixture: Fixture = serde_json::from_str(INPUT).unwrap();
+    assert!(fixture.train_reuse_roots.remove("reuse-document"));
+    let report = report(&fixture);
+    let lineage = &report.lineages["reuse-document"];
+    assert!(matches!(lineage.decision, Decision::UnapprovedReuse));
+    assert_eq!(
+        lineage.members["reuse-document"].frozen_split,
+        Some(Split::Train)
+    );
+    assert_eq!(report.reused_train_lineages, 0);
+    assert_eq!(report.unique_retained_problems, 2);
+}
