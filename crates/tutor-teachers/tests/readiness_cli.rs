@@ -629,3 +629,26 @@ fn hyperagent_cli_rejects_unlisted_model_before_reading_inputs() {
     assert_eq!(result.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&result.stderr).contains("select one exact Hyperagent model"));
 }
+
+#[test]
+fn pilot_admission_command_holds_missing_typed_evidence() {
+    let temp = Temp::new();
+    let pack = temp.0.join("pack.json");
+    let heldout = temp.0.join("heldout.json");
+    std::fs::write(&pack, "{}").unwrap();
+    std::fs::write(&heldout, "[]").unwrap();
+
+    let result = cli(&[
+        "check-pilot-admission",
+        "--task-pack",
+        pack.to_str().unwrap(),
+        "--heldout-problems",
+        heldout.to_str().unwrap(),
+    ]);
+    assert_eq!(result.status.code(), Some(2));
+    let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(
+        report,
+        serde_json::json!({"result":"unverified", "admitted":false})
+    );
+}

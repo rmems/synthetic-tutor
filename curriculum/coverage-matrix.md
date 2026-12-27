@@ -17,6 +17,8 @@ provisional). Misconception IDs live in `schemas/taxonomy.yaml`
 already in the taxonomy** — propose new IDs with the taxonomy-entry form
 first.
 
+[Curriculum vocabulary v1](registry.md) records subject and verifier choices. Planned entries carry no coverage counts.
+
 ## Columns
 
     topic | domain | prerequisite topics | misconception ids available |
