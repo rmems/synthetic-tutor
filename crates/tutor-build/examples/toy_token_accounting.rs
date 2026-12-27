@@ -37,16 +37,51 @@ struct FixtureGroup {
     cases: FixtureCases,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Default)]
 struct FixtureCases {
     cpt: Option<Vec<Case>>,
     sft: Option<Vec<Case>>,
 }
 
+impl<'de> Deserialize<'de> for FixtureCases {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct CasesVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for CasesVisitor {
+            type Value = FixtureCases;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("an object of objective case lists")
+            }
+
+            fn visit_map<M: serde::de::MapAccess<'de>>(
+                self,
+                mut map: M,
+            ) -> Result<Self::Value, M::Error> {
+                let mut cases = FixtureCases::default();
+                while let Some(objective) = map.next_key::<Objective>()? {
+                    let (slot, name) = match objective {
+                        Objective::Cpt => (&mut cases.cpt, "cpt"),
+                        Objective::Sft => (&mut cases.sft, "sft"),
+                    };
+                    if slot.is_some() {
+                        return Err(serde::de::Error::duplicate_field(name));
+                    }
+                    *slot = Some(map.next_value()?);
+                }
+                Ok(cases)
+            }
+        }
+
+        deserializer.deserialize_map(CasesVisitor)
+    }
+}
+
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Case {
     id: String,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     spans: Option<Vec<Span>>,
 }
 
@@ -297,6 +332,25 @@ mod tests {
         let sft = &report.profiles[0].objectives[&Objective::Sft];
         assert_eq!(sft.unavailable_rows, 1);
         assert_eq!(sft.known_totals, None);
+    }
+
+    #[test]
+    fn malformed_lists_and_missing_spans_are_rejected() {
+        for input in [r#"{"sft":null}"#, "[[],[]]"] {
+            assert!(
+                serde_json::from_str::<FixtureCases>(input).is_err(),
+                "{input}"
+            );
+        }
+        for input in [r#"{"id":"case"}"#, r#"{"id":"case","span":null}"#] {
+            assert!(serde_json::from_str::<Case>(input).is_err(), "{input}");
+        }
+        assert!(
+            serde_json::from_str::<Case>(r#"{"id":"case","spans":null}"#)
+                .unwrap()
+                .spans
+                .is_none()
+        );
     }
 
     #[test]
