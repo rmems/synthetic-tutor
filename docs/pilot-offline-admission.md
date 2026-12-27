@@ -14,7 +14,7 @@ The check uses the [task-pack statement audit](pilot-statement-binding.md) on th
 | `held_out_overlap` | 2 | The candidate matches a verified held-out reference. |
 | `unverified` | 2 | The pack, displayed question, or reference set cannot be checked. This includes an empty set, unsupported notation, or unavailable verification. |
 | `no_typed_overlap` | 0 | No overlap was found within the supplied, verified typed references. |
-| Input error | 1 | An input could not be read. |
+| Input error | 1 | An input could not be read, is not UTF-8, or exceeds 64 KiB. |
 
 A known verified match stays a hold even if another reference is unverified. The command always reports `admitted: false` for a completed check. It does not certify algebraic equivalence, completeness or provenance of the reference set, or the worked derivation. Existing task-pack provenance, quarantine, rights and release gates still apply.
 

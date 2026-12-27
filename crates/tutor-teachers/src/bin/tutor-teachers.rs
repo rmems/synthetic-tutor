@@ -1,5 +1,5 @@
 //! Hermes-friendly local command. No live provider execution is implemented.
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
@@ -107,6 +107,15 @@ fn print_report(report: &serde_json::Value) -> Result<(), Error> {
     Ok(())
 }
 
+fn run_pilot_admission(task_pack: &Path, heldout_problems: &Path) -> Result<ExitCode, Error> {
+    let result = check_pilot_admission(task_pack, heldout_problems)?;
+    print_report(&serde_json::json!({"result": result, "admitted": false}))?;
+    Ok(match result {
+        PilotAdmission::NoTypedOverlap => ExitCode::SUCCESS,
+        PilotAdmission::HeldOutOverlap | PilotAdmission::Unverified => ExitCode::from(2),
+    })
+}
+
 fn run() -> Result<ExitCode, Error> {
     match Cli::parse().command {
         Command::ExportTaskPack {
@@ -141,13 +150,7 @@ fn run() -> Result<ExitCode, Error> {
         Command::CheckPilotAdmission {
             task_pack,
             heldout_problems,
-        } => {
-            let result = check_pilot_admission(&task_pack, &heldout_problems)?;
-            print_report(&serde_json::json!({"result": result, "admitted": false}))?;
-            if result != PilotAdmission::NoTypedOverlap {
-                return Ok(ExitCode::from(2));
-            }
-        }
+        } => return run_pilot_admission(&task_pack, &heldout_problems),
         Command::PrepareRequest { config, out } => {
             let config = read_optional_config(config)?;
             prepare_request(&config, &out)?;

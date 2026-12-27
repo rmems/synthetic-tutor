@@ -2,7 +2,8 @@
 
 use std::path::Path;
 
-use serde::Serialize;
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::value::RawValue;
 use tutor_schema::{Parameters, Problem, Role};
 
 use super::{VERSION, pack::TaskPack};
@@ -34,9 +35,9 @@ pub fn check_pilot_admission(
 ) -> Result<PilotAdmission, Error> {
     let pack = read(task_pack)?;
     let references = read(heldout_problems)?;
-    let (Ok(pack), Ok(references)) = (
-        serde_json::from_str::<TaskPack>(&pack),
-        serde_json::from_str::<Vec<Problem>>(&references),
+    let (Some(pack), Ok(references)) = (
+        parse_object::<TaskPack>(&pack),
+        serde_json::from_str::<Vec<&RawValue>>(&references),
     ) else {
         return Ok(PilotAdmission::Unverified);
     };
@@ -44,17 +45,32 @@ pub fn check_pilot_admission(
     Ok(compare(&pack, &references))
 }
 
-fn compare(pack: &TaskPack, references: &[Problem]) -> PilotAdmission {
+fn parse_object<T: DeserializeOwned>(input: &str) -> Option<T> {
+    if !input.trim_start().starts_with('{') {
+        return None;
+    }
+    serde_json::from_str(input).ok()
+}
+
+fn bound_reference(raw: &RawValue) -> Option<Problem> {
+    let problem: Problem = parse_object(raw.get())?;
+    (audit_pilot_statement(&problem, &problem.problem_id, &problem.statement)
+        == StatementBinding::Bound)
+        .then_some(problem)
+}
+
+fn compare(pack: &TaskPack, references: &[&RawValue]) -> PilotAdmission {
     if !candidate_is_bound(pack) || references.is_empty() {
         return PilotAdmission::Unverified;
     }
 
     let mut unverified_reference = false;
-    for held in references {
-        if audit_pilot_statement(held, &held.problem_id, &held.statement) != StatementBinding::Bound
-        {
+    for raw in references {
+        let Some(held) = bound_reference(raw) else {
             unverified_reference = true;
-        } else if held.problem_id == pack.problem.problem_id
+            continue;
+        };
+        if held.problem_id == pack.problem.problem_id
             || same_parameters(&held.parameters, &pack.problem.parameters)
         {
             return PilotAdmission::HeldOutOverlap;
@@ -81,10 +97,11 @@ fn candidate_is_bound(pack: &TaskPack) -> bool {
         .find(|turn| turn.role == Role::Student)
         .and_then(|turn| turn.content.split_once("\n\nMy attempt: "))
         .map(|(statement, _)| statement);
-    statement.is_some_and(|statement| {
-        audit_pilot_statement(&pack.problem, &pack.dialogue.problem_id, statement)
-            == StatementBinding::Bound
-    })
+    pack.dialogue.validate().is_ok()
+        && statement.is_some_and(|statement| {
+            audit_pilot_statement(&pack.problem, &pack.dialogue.problem_id, statement)
+                == StatementBinding::Bound
+        })
 }
 
 fn same_parameters(held: &Parameters, candidate: &Parameters) -> bool {

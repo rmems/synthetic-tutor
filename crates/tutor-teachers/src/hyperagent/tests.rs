@@ -194,6 +194,43 @@ fn unsupported_pilot_rows_are_held_even_with_a_valid_reference() {
 }
 
 #[test]
+fn invalid_dialogue_shape_cannot_report_no_typed_overlap() {
+    let heldout = [chain_problem(8, 2)];
+    let fixture = ImportFixture::new();
+    fixture.edit_pack(|pack| pack["dialogue"]["schema_version"] = json!(999));
+    assert_eq!(fixture.check_pilot(&heldout), PilotAdmission::Unverified);
+
+    let fixture = ImportFixture::new();
+    fixture.edit_pack(|pack| {
+        pack["dialogue"]["turns"].as_array_mut().unwrap().remove(0);
+    });
+    assert_eq!(fixture.check_pilot(&heldout), PilotAdmission::Unverified);
+}
+
+#[test]
+fn malformed_reference_cannot_hide_a_verified_overlap() {
+    let fixture = ImportFixture::new();
+    let root = fixture.root.path();
+    let heldout = root.join("mixed-heldout.json");
+    let copy = chain_problem(8, 1);
+    std::fs::write(&heldout, json!([{}, copy]).to_string()).unwrap();
+    assert_eq!(
+        check_pilot_admission(&root.join("pack.json"), &heldout).unwrap(),
+        PilotAdmission::HeldOutOverlap
+    );
+
+    let invalid = serde_json::to_string(&copy).unwrap().replace(
+        r#""schema_version":1"#,
+        r#""schema_version":1,"schema_version":1"#,
+    );
+    std::fs::write(&heldout, format!("[{invalid}]")).unwrap();
+    assert_eq!(
+        check_pilot_admission(&root.join("pack.json"), &heldout).unwrap(),
+        PilotAdmission::Unverified
+    );
+}
+
+#[test]
 fn pilot_holds_when_typed_reference_coverage_cannot_be_checked() {
     let fixture = ImportFixture::new();
     assert_eq!(fixture.check_pilot(&[]), PilotAdmission::Unverified);
