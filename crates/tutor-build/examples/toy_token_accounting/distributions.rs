@@ -41,21 +41,23 @@ struct CandidateSummary {
     by_attempt: BTreeMap<String, usize>,
 }
 
-fn problem_degrees() -> io::Result<BTreeMap<String, u32>> {
+fn problem_degrees(problems: &str) -> io::Result<BTreeMap<String, u32>> {
     let mut degrees = BTreeMap::new();
-    for line in PROBLEMS.lines() {
+    let mut seen = BTreeSet::new();
+    for line in problems.lines() {
         let problem: Problem = serde_json::from_str(line)?;
-        if let Parameters::BinomialDerivativeAtPoint { m, .. } = problem.parameters
-            && degrees.insert(problem.problem_id, m).is_some()
-        {
+        if !seen.insert(problem.problem_id.clone()) {
             return Err(io::Error::other("duplicate fixture problem ID"));
+        }
+        if let Parameters::BinomialDerivativeAtPoint { m, .. } = problem.parameters {
+            degrees.insert(problem.problem_id, m);
         }
     }
     Ok(degrees)
 }
 
 fn candidates() -> io::Result<CandidateSummary> {
-    let degrees = problem_degrees()?;
+    let degrees = problem_degrees(PROBLEMS)?;
     let mut by_problem = BTreeMap::new();
     let mut by_difficulty = BTreeMap::new();
     let mut by_topic = BTreeMap::new();
@@ -275,6 +277,40 @@ impl FixtureReport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mixed_problem_kinds_require_unique_ids_in_both_orders() {
+        let binomial = PROBLEMS.lines().next().unwrap();
+        let mut polynomial: Problem = serde_json::from_str(binomial).unwrap();
+        let original_id = polynomial.problem_id.clone();
+        polynomial.parameters = Parameters::PolynomialDerivativeAtPoint {
+            coefficients: vec![0, 1, 0, 2],
+            point: 1,
+        };
+        let duplicate = serde_json::to_string(&polynomial).unwrap();
+        polynomial.problem_id = "polynomial_derivative_at_point/v1/seed-3".into();
+        let unique = serde_json::to_string(&polynomial).unwrap();
+
+        for input in [
+            format!("{unique}\n{binomial}"),
+            format!("{binomial}\n{unique}"),
+        ] {
+            assert_eq!(
+                problem_degrees(&input).unwrap(),
+                BTreeMap::from([(original_id.clone(), 3)])
+            );
+        }
+        for input in [
+            format!("{duplicate}\n{binomial}"),
+            format!("{binomial}\n{duplicate}"),
+            format!("{duplicate}\n{duplicate}"),
+        ] {
+            assert_eq!(
+                problem_degrees(&input).unwrap_err().to_string(),
+                "duplicate fixture problem ID"
+            );
+        }
+    }
 
     #[test]
     fn candidate_distributions_include_unknown_and_repeated_problems() {
