@@ -6,6 +6,23 @@ use std::num::NonZeroU32;
 
 use serde::{Deserialize, Serialize};
 
+#[path = "toy_token_accounting/distributions.rs"]
+mod distributions;
+
+#[derive(clap::Parser)]
+#[command(about = "Summarize the bundled offline toy fixtures")]
+struct Options {
+    #[arg(long, value_enum, default_value = "accounting")]
+    format: Format,
+}
+
+#[derive(clap::ValueEnum, Clone, Copy)]
+enum Format {
+    Accounting,
+    Distributions,
+    Table,
+}
+
 const FIXTURE: &str = include_str!("fixtures/toy_token_accounting.json");
 
 #[derive(Deserialize, Serialize)]
@@ -256,7 +273,14 @@ fn report_fixture(fixture: Vec<FixtureGroup>) -> io::Result<Report> {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let report = report_fixture(serde_json::from_str(FIXTURE)?)?;
     let mut stdout = io::stdout().lock();
-    serde_json::to_writer_pretty(&mut stdout, &report)?;
+    use clap::Parser;
+    match Options::parse().format {
+        Format::Accounting => serde_json::to_writer_pretty(&mut stdout, &report)?,
+        Format::Distributions => {
+            serde_json::to_writer_pretty(&mut stdout, &distributions::FixtureReport::new(report)?)?
+        }
+        Format::Table => return Ok(distributions::FixtureReport::new(report)?.table(&mut stdout)?),
+    }
     use std::io::Write as _;
     writeln!(stdout)?;
     Ok(())
