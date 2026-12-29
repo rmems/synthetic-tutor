@@ -28,7 +28,7 @@ cargo run --offline --locked -p tutor-build --example toy_token_accounting -- --
 
 The distribution report uses schema version 1. Its three sections have separate ID spaces. Only the accounting fixture supplies token lengths.
 
-- `token_accounting` carries the existing per-revision CPT and SFT counts. A missing span list is represented by explicit `null` counts and contributes to the unavailable-row count.
+- `token_accounting` carries the existing per-revision CPT and SFT counts. A row with `"spans": null` produces `null` counts and contributes to the unavailable-row count. Omitting the `spans` field is an error.
 - `sft_candidates` counts every input in the [assembly row fixture](../crates/tutor-build/tests/fixtures/rows/valid.jsonl), including repeated problems and deliberately invalid candidates. The `binomial_degree_v1` difficulty rubric groups binomial derivatives by the leading exponent in the linked problem parameters. Missing problems and unsupported kinds use `unknown`. Degree is a structural proxy for these examples. The topic, attempt type and problem ID distributions each sum to the input row count.
 - `lineage_reference` summarizes the [lineage fixture's expected decisions](../crates/tutor-build/tests/fixtures/lineage_reference/expected.json). Member counts include excluded rows. Retained rows are grouped by split and objective. A shared train pair adds one retained root and one reuse count. The report checks both root counts against the reference.
 

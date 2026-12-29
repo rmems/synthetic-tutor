@@ -82,16 +82,52 @@ fn candidates() -> io::Result<CandidateSummary> {
     })
 }
 
+fn unique_ids<'de, D, T>(deserializer: D) -> Result<BTreeMap<String, T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    struct IdMap<T>(std::marker::PhantomData<T>);
+
+    impl<'de, T: Deserialize<'de>> serde::de::Visitor<'de> for IdMap<T> {
+        type Value = BTreeMap<String, T>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("an object with unique IDs")
+        }
+
+        fn visit_map<M: serde::de::MapAccess<'de>>(
+            self,
+            mut map: M,
+        ) -> Result<Self::Value, M::Error> {
+            let mut items = BTreeMap::new();
+            while let Some(id) = map.next_key::<String>()? {
+                if items.contains_key(&id) {
+                    return Err(serde::de::Error::custom(format!(
+                        "duplicate lineage or member ID {id:?}"
+                    )));
+                }
+                items.insert(id, map.next_value()?);
+            }
+            Ok(items)
+        }
+    }
+
+    deserializer.deserialize_map(IdMap(std::marker::PhantomData))
+}
+
 #[derive(Deserialize)]
 struct Reference {
     unique_retained_problems: usize,
     reused_train_lineages: usize,
+    #[serde(deserialize_with = "unique_ids")]
     lineages: BTreeMap<String, Lineage>,
 }
 
 #[derive(Deserialize)]
 struct Lineage {
     decision: Decision,
+    #[serde(deserialize_with = "unique_ids")]
     members: BTreeMap<String, Member>,
 }
 
@@ -189,7 +225,8 @@ impl FixtureReport {
     pub(super) fn table(&self, out: &mut impl Write) -> io::Result<()> {
         writeln!(
             out,
-            "Tokenizer\tRevision\tObjective\tRows\tKnown targets\tUnavailable rows"
+            "{:<20} {:<10} {:<11} {:<6} {:<15} Unavailable rows",
+            "Tokenizer", "Revision", "Objective", "Rows", "Known targets"
         )?;
         for group in &self.token_accounting.profiles {
             for (objective, data) in &group.objectives {
@@ -199,7 +236,7 @@ impl FixtureReport {
                 );
                 writeln!(
                     out,
-                    "{}\t{}\t{}\t{}\t{}\t{}",
+                    "{:<20} {:<10} {:<11} {:<6} {:<15} {}",
                     group.profile.tokenizer,
                     group.profile.revision,
                     match objective {
@@ -280,6 +317,34 @@ mod tests {
             retained + report.excluded_rows.values().sum::<usize>(),
             report.rows
         );
+    }
+
+    #[test]
+    fn repeated_member_key_cannot_replace_an_objective() {
+        let input = r#"{
+            "decision":{"status":"retain","split":"train"},
+            "members":{"row":{"objective":"sft"},"row":{"objective":"cpt"}}
+        }"#;
+        assert!(serde_json::from_str::<Lineage>(input).is_err());
+    }
+
+    #[test]
+    fn token_columns_align_with_their_headings() {
+        let groups = serde_json::from_str(super::super::FIXTURE).unwrap();
+        let report = FixtureReport::new(super::super::report_fixture(groups).unwrap()).unwrap();
+        let mut output = Vec::new();
+        report.table(&mut output).unwrap();
+        let table = String::from_utf8(output).unwrap();
+        let mut lines = table.lines();
+        let header = lines.next().unwrap();
+        let first = lines.next().unwrap();
+        for (label, value) in [
+            ("Rows", "2"),
+            ("Known targets", "11"),
+            ("Unavailable rows", "0"),
+        ] {
+            assert_eq!(header.find(label).unwrap(), first.find(value).unwrap());
+        }
     }
 
     #[test]
