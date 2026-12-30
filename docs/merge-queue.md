@@ -21,10 +21,18 @@ Keep Test Engine in collection-only mode.
    `@mergifyio queue`. Mergify matches the status by context and separately
    restricts who can request queueing.
 
-A push or base change invalidates qualification. Cancel any pending queue
-request and remove the label before qualifying the PR again. The queue is
-configured to check a current head in place. Hold the queue and investigate
-if Mergify creates a temporary batch commit.
+A push or base change invalidates qualification. A required review that is
+reopened, rerun or otherwise ceases to qualify invalidates it even on the same
+commit. Before initiating a rerun, or as soon as an external change is known,
+post a pending status under `synthetic-tutor/reviewed-head` on the previously
+qualified SHA, cancel any queue request and remove `mergify-ready`. Restore
+success only after collecting fresh evidence. The queue also blocks pending
+or failed review checks from CodeRabbit, cubic, Vortex and Amazon Q when they
+publish a check. Keep the queue on hold if an external review can change
+during queueing without a reliable signal or prior maintainer invalidation.
+
+The queue is configured to check a current head in place. Hold the queue and
+investigate if Mergify creates a temporary batch commit.
 
 ## CodeFactor
 
