@@ -15,6 +15,9 @@ Keep Test Engine in collection-only mode.
    required CodeRabbit, cubic or Vortex review. A pending, skipped or
    quota-blocked required review holds the queue. Confirm there are no
    outstanding review requests, changes requested or unresolved threads.
+   Record how every blocking finding was cleared, including findings that
+   appear only in a review report. Link the finding and its resolution. Hold
+   qualification while any blocking finding remains open.
 4. As `rmems`, post the `synthetic-tutor/reviewed-head` success status on the
    reviewed commit with a link to the evidence. Verify the current status
    author and both SHAs before applying `mergify-ready` and commenting
