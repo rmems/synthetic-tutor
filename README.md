@@ -1,5 +1,7 @@
 # Synthetic Tutor
 
+[![CodeFactor grade](https://www.codefactor.io/repository/github/rmems/synthetic-tutor/badge)](https://www.codefactor.io/repository/github/rmems/synthetic-tutor)
+
 Synthetic Tutor builds educational datasets across disciplines, starting with mathematics.
 The [roadmap](https://github.com/rmems/synthetic-tutor/issues/4) separates two kinds of teaching data.
 

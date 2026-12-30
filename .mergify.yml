@@ -1,0 +1,40 @@
+# RM-185: qualify the same PR head at queue entry and merge.
+merge_queue:
+  max_parallel_checks: 1
+  queue_controls_comment: false
+
+queue_rules:
+  - name: default
+    batch_size: 1
+    max_checks_retries: 0
+    merge_method: squash
+    queue_conditions: &required_conditions
+      - base=main
+      - label=mergify-ready
+      - -closed
+      - -draft
+      - -conflict
+      - '#commits-behind=0'
+      - '#review-requested=0'
+      - '#changes-requested-reviews-by=0'
+      - '#review-threads-unresolved=0'
+      - check-success=CodeFactor
+      - check-success=@codefactor-io/CodeFactor
+      - check-success=@github-actions/Rust (fmt, clippy, test, doc)
+      - check-success=@github-actions/Julia (math-julia, legacy)
+      - check-success=@github-actions/Rust <-> Julia bridge proof
+      - check-success=@github-actions/Schema, taxonomy, policy, verification, rights
+      - check-success=@codescene-access/CodeScene Code Health Review (main)
+      - check-success=@blocksorg/Blocks PR Review
+      - check-success=@kilo-code-bot/Kilo Code Review
+      # The maintainer attests to reviews that lack a reliable success check.
+      - check-success=synthetic-tutor/reviewed-head
+    merge_conditions: *required_conditions
+
+commands_restrictions:
+  queue:
+    conditions: &manual_request
+      - sender=rmems
+      - and: *required_conditions
+  requeue:
+    conditions: *manual_request
