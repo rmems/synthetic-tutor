@@ -1,41 +1,62 @@
 # Merge queue
 
-Hold queue requests until the configuration is on `main` and the required
-conditions have been verified in Mergify. At activation, provision the
-`mergify-ready` label and verify that GitHub branch rules route updates to
-`main` through the queue. Branch rules need separate owner authorization.
-Keep Test Engine in collection-only mode.
+The proposed queue holds every pull request at entry and merge. Its
+`number=0` condition cannot match a real pull request. Keep this hold until
+a trusted publisher and a PR-specific review gate have been verified in
+Mergify. A success under the existing `synthetic-tutor/reviewed-head` context
+is insufficient. GitHub stores that status on a commit, so another PR can
+inherit it and a same-commit rerun can leave it green.
 
-1. Record the PR head and current `main` SHAs. Bring the PR up to date and
-   wait for any stack predecessors to land.
-2. Verify that all four GitHub Actions jobs and the publisher-qualified checks
-   in [the queue configuration](../.mergify.yml) passed on that head.
-3. Record completion on that same head for required reviewers that lack an
-   authoritative passing check. Include Codex security review and any
-   required CodeRabbit, cubic or Vortex review. A pending, skipped or
-   quota-blocked required review holds the queue. Confirm there are no
-   outstanding review requests, changes requested or unresolved threads.
-   Record how every blocking finding was cleared, including findings that
-   appear only in a review report. Link the finding and its resolution. Hold
-   qualification while any blocking finding remains open.
-4. As `rmems`, post the `synthetic-tutor/reviewed-head` success status on the
-   reviewed commit with a link to the evidence. Verify the current status
-   author and both SHAs before applying `mergify-ready` and commenting
-   `@mergifyio queue`. Mergify matches the status by context and separately
-   restricts who can request queueing.
+Before activation, verify that GitHub branch rules route updates to `main`
+through the queue and provision the `mergify-ready` label. Branch rule changes
+need separate owner authorization. Keep Test Engine in collection-only mode.
 
-A push or base change invalidates qualification. A required review that is
-reopened, rerun or otherwise ceases to qualify invalidates it even on the same
-commit. Before initiating a rerun, or as soon as an external change is known,
-post a pending status under `synthetic-tutor/reviewed-head` on the previously
-qualified SHA, cancel any queue request and remove `mergify-ready`. Restore
-success only after collecting fresh evidence. The queue also blocks pending
-or failed review checks from CodeRabbit, cubic, Vortex and Amazon Q when they
-publish a check. Keep the queue on hold if an external review can change
-during queueing without a reliable signal or prior maintainer invalidation.
+## Review evidence required before activation
 
-The queue is configured to check a current head in place. Hold the queue and
+1. Bind evidence to this repository, PR number, head SHA and current `main`
+   SHA. Wait for any stack predecessors to land. Verify the four GitHub
+   Actions jobs and both CodeFactor conditions in
+   [the queue configuration](../.mergify.yml).
+2. Record the publisher, latest run or report ID, and outcome for every
+   required reviewer on that PR and head, including Codex security review,
+   Blocks, Kilo and CodeScene. For reviewers without a reliable check, verify
+   the original provider report. A missing, pending, skipped, neutral, failed,
+   stale or quota-blocked required review holds qualification. An optional
+   skip requires a documented decision that the review is optional for this PR.
+3. Check the reports from all required reviewers, including those whose check
+   passed. Link every blocking finding and the evidence that it was cleared.
+   Hold while any blocking finding, review request, changes request or
+   unresolved review thread remains.
+4. Verify that the gate checks these facts for the current PR before both
+   queue entry and merge. A new head, base change, rerun, skipped review or
+   reopened finding must invalidate the previous result. Keep the hold if any
+   required provider can change without a reliable invalidation signal.
+
+Once the owner separately approves activation and the automated gate is
+verified, `rmems` must still apply `mergify-ready` and manually request
+queueing. The queue is configured to check a current head in place. Hold and
 investigate if Mergify creates a temporary batch commit.
+
+## Offline hold fixtures
+
+Evaluate the same conditions at queue entry and merge. These cases require
+no published statuses, hosted simulation or queue requests.
+
+| Fixture | Expected result |
+| --- | --- |
+| All existing predicates pass on a real PR, including the legacy status | Hold until the PR-specific gate is verified |
+| A second PR shares that commit and its green status | Hold for missing evidence on the second PR |
+| Required review restarts on the same head while the old status stays green | Hold for the new run |
+| Latest required review is skipped, neutral, stale or otherwise non-successful | Hold for missing current success |
+| Blocks or Kilo succeeds while its report contains an open blocking finding | Hold for the finding |
+| CI or either CodeFactor condition fails, the PR is a draft, or a review thread is open | Hold independently of the activation condition |
+
+On PR #78, [CodeRabbit skipped](https://github.com/rmems/synthetic-tutor/runs/163556140562),
+[cubic reached its quota](https://github.com/rmems/synthetic-tutor/runs/163556029019)
+and [Vortex did not review](https://github.com/rmems/synthetic-tutor/runs/163555661874).
+[Blocks reported success with a finding](https://github.com/rmems/synthetic-tutor/runs/163553020322).
+[Kilo's successful check](https://github.com/rmems/synthetic-tutor/runs/163552931284)
+also had a [report recommending changes](https://github.com/rmems/synthetic-tutor/pull/78#issuecomment-8233938756).
 
 ## CodeFactor
 

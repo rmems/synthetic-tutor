@@ -9,6 +9,9 @@ queue_rules:
     max_checks_retries: 0
     merge_method: squash
     queue_conditions: &required_conditions
+      # Activation hold: GitHub pull request numbers are positive.
+      # Remove only after qualifying a trusted, PR-specific review gate.
+      - number=0
       - base=main
       - label=mergify-ready
       - -closed
@@ -27,16 +30,28 @@ queue_rules:
       - check-success=@codescene-access/CodeScene Code Health Review (main)
       - check-success=@blocksorg/Blocks PR Review
       - check-success=@kilo-code-bot/Kilo Code Review
-      # A human attestation cannot override visible pending or failed reviews.
+      # A legacy attestation cannot override visible non-successful reviews.
       - check-pending!=@coderabbitai/CodeRabbit
       - check-failure!=@coderabbitai/CodeRabbit
+      - check-neutral!=@coderabbitai/CodeRabbit
+      - check-skipped!=@coderabbitai/CodeRabbit
+      - check-stale!=@coderabbitai/CodeRabbit
       - check-pending!=@cubic-dev-ai/cubic · AI code reviewer
       - check-failure!=@cubic-dev-ai/cubic · AI code reviewer
+      - check-neutral!=@cubic-dev-ai/cubic · AI code reviewer
+      - check-skipped!=@cubic-dev-ai/cubic · AI code reviewer
+      - check-stale!=@cubic-dev-ai/cubic · AI code reviewer
       - check-pending!=@mergestorm-vortex/vortex-v2
       - check-failure!=@mergestorm-vortex/vortex-v2
+      - check-neutral!=@mergestorm-vortex/vortex-v2
+      - check-skipped!=@mergestorm-vortex/vortex-v2
+      - check-stale!=@mergestorm-vortex/vortex-v2
       - check-pending!=@amazon-q-developer/Amazon Q Developer
       - check-failure!=@amazon-q-developer/Amazon Q Developer
-      # The maintainer attests to reviews that lack a reliable success check.
+      - check-neutral!=@amazon-q-developer/Amazon Q Developer
+      - check-skipped!=@amazon-q-developer/Amazon Q Developer
+      - check-stale!=@amazon-q-developer/Amazon Q Developer
+      # Retained for qualification. This commit status alone cannot authorize a PR.
       - check-success=synthetic-tutor/reviewed-head
     merge_conditions: *required_conditions
 
