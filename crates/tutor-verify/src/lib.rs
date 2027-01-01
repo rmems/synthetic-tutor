@@ -18,6 +18,9 @@ use tutor_schema::{Answer, Parameters, Problem, SchemaError, Step, Verification}
 /// Name recorded in [`Verification::verifier`].
 pub const VERIFIER: &str = "tutor-verify";
 
+/// Crate version recorded as `verifier_version` on verification records.
+pub const VERIFIER_VERSION: &str = env!("CARGO_PKG_VERSION");
+
 /// Method recorded when the check ran in this crate (Rust recompute).
 pub const RUST_RECOMPUTE: &str = "rust_recompute_steps_replay";
 
@@ -470,7 +473,7 @@ pub fn verify(problem: &Problem) -> Result<Problem, Rejection> {
     problem.verification = Some(Verification {
         method: RUST_RECOMPUTE.to_owned(),
         verifier: VERIFIER.to_owned(),
-        verifier_version: env!("CARGO_PKG_VERSION").to_owned(),
+        verifier_version: VERIFIER_VERSION.to_owned(),
     });
     Ok(problem)
 }
@@ -534,7 +537,7 @@ pub fn verify_remote(
     problem.verification = Some(Verification {
         method: JULIA_RECOMPUTE.to_owned(),
         verifier: VERIFIER.to_owned(),
-        verifier_version: env!("CARGO_PKG_VERSION").to_owned(),
+        verifier_version: VERIFIER_VERSION.to_owned(),
     });
     Ok(problem)
 }
