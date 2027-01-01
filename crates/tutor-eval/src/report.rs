@@ -348,10 +348,11 @@ pub fn publish_preflight(
     let account = if blockers.is_empty() {
         check_account()
     } else {
+        // Access is not checked until the release itself has no blockers.
         AccountAccess {
             verified: false,
             user: None,
-            failure: Some("not checked: release has blockers".to_owned()),
+            failure: None,
         }
     };
     if let Some(failure) = &account.failure {
@@ -379,27 +380,75 @@ pub fn publish_preflight(
 }
 
 fn check_account() -> AccountAccess {
+    use std::io::Write as _;
+    use std::process::{Command, Stdio};
+
     let token = std::env::var("HF_TOKEN").unwrap_or_default();
-    if token.trim().is_empty() {
+    let token = token.trim();
+    if token.is_empty() {
         return AccountAccess {
             verified: false,
             user: None,
             failure: Some("hf_credentials_missing: HF_TOKEN is not set; verify publishing-account access before upload".to_owned()),
         };
     }
-    let output = std::process::Command::new("curl")
+    if token
+        .chars()
+        .any(|c| c.is_control() || c == '"' || c == '\\')
+    {
+        return AccountAccess {
+            verified: false,
+            user: None,
+            failure: Some(
+                "hf_credentials_invalid: HF_TOKEN contains unsupported characters".to_owned(),
+            ),
+        };
+    }
+    // Pass the bearer header through stdin curl config, never argv, so it is
+    // not visible in /proc/<pid>/cmdline or process listings.
+    let spawned = Command::new("curl")
         .args([
             "--silent",
             "--show-error",
             "--fail",
             "--max-time",
             "20",
-            "-H",
+            "--config",
+            "-",
+            "https://huggingface.co/api/whoami-v2",
         ])
-        // Kept separate so the token never appears in displayed errors.
-        .arg(format!("Authorization: Bearer {token}"))
-        .arg("https://huggingface.co/api/whoami-v2")
-        .output();
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn();
+    let output = match spawned {
+        Ok(mut child) => {
+            let header = format!("header = \"Authorization: Bearer {token}\"\n");
+            let wrote = child
+                .stdin
+                .take()
+                .map(|mut stdin| stdin.write_all(header.as_bytes()));
+            match wrote {
+                Some(Ok(())) => child.wait_with_output().map_err(|_| ()),
+                Some(Err(_)) | None => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    Err(())
+                }
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return AccountAccess {
+                verified: false,
+                user: None,
+                failure: Some(
+                    "hf_account_access_unverified: curl is not available to verify HF_TOKEN"
+                        .to_owned(),
+                ),
+            };
+        }
+        Err(_) => Err(()),
+    };
     match output {
         Ok(output) if output.status.success() => {
             let value: serde_json::Value =
@@ -431,14 +480,7 @@ fn check_account() -> AccountAccess {
                 "hf_account_access_failed: whoami request was rejected or unreachable".to_owned(),
             ),
         },
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => AccountAccess {
-            verified: false,
-            user: None,
-            failure: Some(
-                "hf_account_access_unverified: curl is not available to verify HF_TOKEN".to_owned(),
-            ),
-        },
-        Err(_) => AccountAccess {
+        Err(()) => AccountAccess {
             verified: false,
             user: None,
             failure: Some(

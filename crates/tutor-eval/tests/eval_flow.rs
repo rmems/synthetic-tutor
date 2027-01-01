@@ -446,6 +446,12 @@ fn publish_preflight_records_blockers_and_never_uploads() {
             .iter()
             .any(|b| b.contains("eval_measurement"))
     );
+    assert!(
+        !report.blockers.iter().any(|b| b.contains("not checked")),
+        "unchecked account must not add a sentinel blocker: {:?}",
+        report.blockers
+    );
+    assert!(report.account.failure.is_none());
     let written: serde_json::Value = serde_json::from_slice(&std::fs::read(&out).unwrap()).unwrap();
     assert_eq!(written["status"], "blocked");
     assert_eq!(written["objective"], "sft");
