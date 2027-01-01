@@ -6,7 +6,7 @@ Synthetic Tutor builds educational datasets across disciplines, starting with ma
 The [roadmap](https://github.com/rmems/synthetic-tutor/issues/4) separates two kinds of teaching data.
 
 - **Continued pretraining (CPT)** uses worked instructional documents.
-  [Document generation](https://github.com/rmems/synthetic-tutor/issues/52) is planned.
+  [Document generation (#52)](https://github.com/rmems/synthetic-tutor/issues/52) is implemented by `tutor-cpt`; see [docs/cpt-documents.md](docs/cpt-documents.md).
 - **Supervised fine-tuning (SFT)** uses tutoring dialogues. The tutor diagnoses
   a learner’s mistake, asks a targeted question and offers a hint before
   showing a full solution.
@@ -232,6 +232,30 @@ a teacher model or new templates), and the Hugging Face publish step
 
 ---
 
+## CPT instructional documents
+
+`crates/tutor-cpt` turns independently verified problems into standalone
+worked lessons and exports a document-only CPT release
+([#52](https://github.com/rmems/synthetic-tutor/issues/52),
+[docs/cpt-documents.md](docs/cpt-documents.md)):
+
+```sh
+cargo run -p tutor-cpt --bin tutor-cpt -- build \
+  --family derivative-power-rule-cpt --release v1 \
+  --problems out/verified/problems.jsonl \
+  --out datasets/cpt-derivative-power-rule
+```
+
+The build verifies every public worked step and domain restriction through
+`tutor-verify`, decontaminates against `evals/heldout/`, deduplicates, assigns
+frozen splits keyed by the shared problem lineage, and writes document-only
+JSONL with a metadata sidecar, report, QA sample, separate held-out subject
+checks, schema, checksums, local manifest and release manifest. An SFT
+release manifest can be passed read-only to align splits and record
+train-only reuse without changing the SFT release.
+
+---
+
 ## Dataset families
 
 Math comes first (most mechanically verifiable), then ML math, then tutoring
@@ -312,6 +336,9 @@ crates/
   tutor-teachers/   placeholder: teacher model clients (#17)
   tutor-build/      build pipeline: checks, dedup, decontamination, frozen
                     splits, chat-JSONL export + manifest (#8); HF export is #21
+  tutor-cpt/        verified CPT instructional documents: schema-bound lesson
+                    generation, step verification, metadata sidecar, frozen
+                    splits and document-only export (#52)
 math-julia/         TutorMath: seeded problem generators + ZMQ REP worker
 schemas/            problem.schema.json, dialogue.schema.json, student-attempt.schema.json, run-log.schema.json (generated), taxonomy.yaml
 docs/               mission, tutor policy (v1), rights, batch cadence + run-log rules

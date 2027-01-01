@@ -1,0 +1,30 @@
+[package]
+name = "tutor-cpt"
+description = "Verified instructional document generator and continued-pretraining release export (#52)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+build = "build.rs"
+
+[dependencies]
+atomicwrites.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tutor-build.workspace = true
+tutor-schema.workspace = true
+tutor-verify.workspace = true
+
+[dev-dependencies]
+tutor-generate.workspace = true
+
+[[bin]]
+name = "tutor-cpt"
+path = "src/bin/tutor-cpt.rs"
+
+[lints]
+workspace = true

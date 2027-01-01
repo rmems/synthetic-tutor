@@ -1,0 +1,624 @@
+{
+  "$defs": {
+    "Answer": {
+      "description": "A problem's answer, tagged by `kind`.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "An exact integer.",
+          "properties": {
+            "kind": {
+              "const": "integer",
+              "type": "string"
+            },
+            "value": {
+              "description": "The answer value.",
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "CheckRecord": {
+      "additionalProperties": false,
+      "description": "One machine-readable verification check.",
+      "properties": {
+        "check": {
+          "description": "Stable check ID, e.g. `step_replay`.",
+          "type": "string"
+        },
+        "detail": {
+          "description": "Human-readable evidence detail.",
+          "type": "string"
+        },
+        "result": {
+          "$ref": "#/$defs/CheckResult",
+          "description": "Pass or fail."
+        }
+      },
+      "required": [
+        "check",
+        "result",
+        "detail"
+      ],
+      "type": "object"
+    },
+    "CheckResult": {
+      "description": "Outcome of one verification check.",
+      "oneOf": [
+        {
+          "const": "pass",
+          "description": "The check passed.",
+          "type": "string"
+        },
+        {
+          "const": "fail",
+          "description": "The check failed.",
+          "type": "string"
+        }
+      ]
+    },
+    "Definition": {
+      "additionalProperties": false,
+      "description": "A term defined before the derivation.",
+      "properties": {
+        "definition": {
+          "description": "What the term means in this lesson.",
+          "type": "string"
+        },
+        "term": {
+          "description": "The term being defined.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "term",
+        "definition"
+      ],
+      "type": "object"
+    },
+    "DocumentGenerator": {
+      "additionalProperties": false,
+      "description": "The generator identity and seed that produced the document.",
+      "properties": {
+        "name": {
+          "description": "Generator name.",
+          "type": "string"
+        },
+        "runtime_version": {
+          "description": "Runtime that produced the document (rustc version or Julia version).",
+          "type": "string"
+        },
+        "seed": {
+          "description": "Seed in `0..=MAX_SEED`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "version": {
+          "description": "Generator version; bump whenever output for a seed changes.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "version",
+        "runtime_version",
+        "seed"
+      ],
+      "type": "object"
+    },
+    "DocumentLineage": {
+      "additionalProperties": false,
+      "description": "Lineage shared with the SFT dialogue export for the same problem.",
+      "properties": {
+        "problem_generator": {
+          "description": "Underlying problem generator name.",
+          "type": "string"
+        },
+        "problem_generator_version": {
+          "description": "Underlying problem generator version.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "problem_id": {
+          "description": "Canonical problem ID shared by the CPT document and SFT dialogues.",
+          "type": "string"
+        },
+        "problem_seed": {
+          "description": "Underlying problem generator seed.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "source_problem_sha256": {
+          "description": "SHA-256 of the canonical source problem JSON, including its verification.",
+          "type": "string"
+        },
+        "variant": {
+          "description": "Representation variant, e.g. `worked_document`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "problem_id",
+        "problem_generator",
+        "problem_generator_version",
+        "problem_seed",
+        "source_problem_sha256",
+        "variant"
+      ],
+      "type": "object"
+    },
+    "DocumentMetadata": {
+      "additionalProperties": false,
+      "description": "Non-teaching metadata kept out of the rendered lesson text.",
+      "properties": {
+        "generator": {
+          "$ref": "#/$defs/DocumentGenerator",
+          "description": "Generator revision and seed."
+        },
+        "lineage": {
+          "$ref": "#/$defs/DocumentLineage",
+          "description": "Shared problem lineage."
+        },
+        "qa": {
+          "$ref": "#/$defs/QaDecision",
+          "description": "QA decision."
+        },
+        "rights": {
+          "$ref": "#/$defs/DocumentRights",
+          "description": "Source permissions."
+        }
+      },
+      "required": [
+        "generator",
+        "lineage",
+        "rights",
+        "qa"
+      ],
+      "type": "object"
+    },
+    "DocumentObjective": {
+      "description": "Training objective a document belongs to.",
+      "oneOf": [
+        {
+          "const": "cpt",
+          "description": "Continued pretraining: the rendered document is target text.",
+          "type": "string"
+        }
+      ]
+    },
+    "DocumentRights": {
+      "additionalProperties": false,
+      "description": "Source permissions recorded on a document.",
+      "properties": {
+        "redistribution_allowed": {
+          "description": "Whether the content may be redistributed or published.",
+          "type": "boolean"
+        },
+        "rights_entry": {
+          "description": "Rights-registry entry relied on, e.g. `procedural`.",
+          "type": "string"
+        },
+        "source": {
+          "description": "Source channel, e.g. `procedural`.",
+          "type": "string"
+        },
+        "training_allowed": {
+          "description": "Whether the content may be used for training.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "source",
+        "rights_entry",
+        "training_allowed",
+        "redistribution_allowed"
+      ],
+      "type": "object"
+    },
+    "DocumentVerification": {
+      "additionalProperties": false,
+      "description": "Machine-readable independent verification evidence.",
+      "properties": {
+        "checks": {
+          "description": "Per-check outcomes.",
+          "items": {
+            "$ref": "#/$defs/CheckRecord"
+          },
+          "type": "array"
+        },
+        "method": {
+          "description": "Verification method, e.g. `rust_recompute_steps_replay`.",
+          "type": "string"
+        },
+        "recomputed_answer": {
+          "$ref": "#/$defs/Answer",
+          "description": "Answer independently recomputed from the source parameters."
+        },
+        "source_problem_id": {
+          "description": "Source problem ID the evidence is bound to.",
+          "type": "string"
+        },
+        "source_problem_sha256": {
+          "description": "SHA-256 of the canonical source problem JSON.",
+          "type": "string"
+        },
+        "verifier": {
+          "description": "Verifier name, e.g. `tutor-verify`.",
+          "type": "string"
+        },
+        "verifier_version": {
+          "description": "Verifier crate revision.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "method",
+        "verifier",
+        "verifier_version",
+        "source_problem_id",
+        "source_problem_sha256",
+        "recomputed_answer",
+        "checks"
+      ],
+      "type": "object"
+    },
+    "FinalResult": {
+      "additionalProperties": false,
+      "description": "The document's final result.",
+      "properties": {
+        "answer": {
+          "$ref": "#/$defs/Answer",
+          "description": "Structured answer, checked against the independently recomputed value."
+        },
+        "statement": {
+          "description": "Public sentence stating the result.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "statement",
+        "answer"
+      ],
+      "type": "object"
+    },
+    "IndependentCheck": {
+      "additionalProperties": false,
+      "description": "The model-visible independent check section of a lesson.",
+      "properties": {
+        "explanation": {
+          "description": "Public description of the independent check.",
+          "type": "string"
+        },
+        "method": {
+          "description": "Verification method name; must match the evidence method.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "explanation",
+        "method"
+      ],
+      "type": "object"
+    },
+    "QaDecision": {
+      "additionalProperties": false,
+      "description": "Recorded QA decision for a document.",
+      "properties": {
+        "note": {
+          "description": "Optional reviewer or decision note.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/QaStatus",
+          "description": "Current QA status."
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "type": "object"
+    },
+    "QaStatus": {
+      "description": "QA state of a document.",
+      "oneOf": [
+        {
+          "const": "unreviewed",
+          "description": "No QA pass has been recorded yet.",
+          "type": "string"
+        },
+        {
+          "const": "sampled_and_passed",
+          "description": "A sampled QA review passed.",
+          "type": "string"
+        },
+        {
+          "const": "human_reviewed",
+          "description": "A human reviewed the document.",
+          "type": "string"
+        }
+      ]
+    },
+    "Step": {
+      "description": "One worked-solution step, tagged by `kind`.\n\nSteps chain: a verifier replays a problem by recomputing each step's output\nfrom its inputs, and every polynomial input must equal a declared parameter\npolynomial or the output of an earlier [`Step::DifferentiatePolynomial`],\nevery integer operand an earlier [`Step::EvaluatePolynomial`],\n[`Step::Multiply`], or [`Step::Add`] output, or a declared integer parameter.\nThe final step's value is the claimed answer.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Differentiate a polynomial (ascending-order coefficients) term by term.",
+          "properties": {
+            "input": {
+              "description": "Coefficients of the polynomial to differentiate; leading one nonzero.",
+              "items": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "differentiate_polynomial",
+              "type": "string"
+            },
+            "output": {
+              "description": "Coefficients of its derivative; leading one nonzero unless constant.",
+              "items": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "input",
+            "output"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Evaluate a polynomial (ascending-order coefficients) at a point.",
+          "properties": {
+            "coefficients": {
+              "description": "Coefficients of the polynomial; leading one nonzero.",
+              "items": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "evaluate_polynomial",
+              "type": "string"
+            },
+            "point": {
+              "description": "Point at which to evaluate.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "value": {
+              "description": "The value.",
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "coefficients",
+            "point",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Multiply integer factors drawn from earlier step outputs or parameters.",
+          "properties": {
+            "factors": {
+              "description": "The factors, at least two.",
+              "items": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "multiply",
+              "type": "string"
+            },
+            "value": {
+              "description": "Their product.",
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "factors",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Add integer addends drawn from earlier step outputs or parameters.",
+          "properties": {
+            "addends": {
+              "description": "The addends, at least two.",
+              "items": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "add",
+              "type": "string"
+            },
+            "value": {
+              "description": "Their sum.",
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "addends",
+            "value"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "WorkedStep": {
+      "additionalProperties": false,
+      "description": "One public worked step: a teaching explanation plus its replayable claim.",
+      "properties": {
+        "claim": {
+          "$ref": "#/$defs/Step",
+          "description": "Machine-replayable arithmetic claim the explanation states."
+        },
+        "explanation": {
+          "description": "Public explanation of the step, shown in the rendered lesson.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "explanation",
+        "claim"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://github.com/rmems/AI-ML-SWE-synthetic-tutor/schemas/document.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "One continued-pretraining instructional document (schema_version 1). Mirrors              tutor_schema::InstructionalDocument; regenerate with              `cargo run -p tutor-schema --example print_document_schema`. The schema checks              shape; tutor_schema and tutor-cpt enforce the content and verification constraints.",
+  "properties": {
+    "assumptions": {
+      "description": "Assumptions the derivation relies on.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "definitions": {
+      "description": "Terms defined before the derivation.",
+      "items": {
+        "$ref": "#/$defs/Definition"
+      },
+      "type": "array"
+    },
+    "document_id": {
+      "description": "Stable document ID, unique within the CPT release.",
+      "type": "string"
+    },
+    "domain_restrictions": {
+      "description": "Domain restrictions under which the claims hold.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "final_result": {
+      "$ref": "#/$defs/FinalResult",
+      "description": "Final result and structured answer."
+    },
+    "independent_check": {
+      "$ref": "#/$defs/IndependentCheck",
+      "description": "Independent check shown to the reader."
+    },
+    "learning_objective": {
+      "description": "What the learner should be able to do after the lesson.",
+      "type": "string"
+    },
+    "metadata": {
+      "$ref": "#/$defs/DocumentMetadata",
+      "description": "Non-teaching metadata."
+    },
+    "objective": {
+      "const": "cpt",
+      "description": "Training objective; always cpt."
+    },
+    "prerequisites": {
+      "description": "Prerequisite curriculum topic IDs.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "problem_statement": {
+      "description": "The problem statement the worked derivation solves.",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "title": {
+      "description": "Lesson title shown at the top of the rendered document.",
+      "type": "string"
+    },
+    "topic": {
+      "description": "Dotted curriculum topic ID.",
+      "pattern": "^[a-z0-9_]+(\\.[a-z0-9_]+)*$",
+      "type": "string"
+    },
+    "verification": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/DocumentVerification"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Independent verification evidence; absent on candidates and required\nfor release."
+    },
+    "version": {
+      "description": "Document template/revision version; at least 1.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "worked_steps": {
+      "description": "Public worked derivation steps with replayable claims.",
+      "items": {
+        "$ref": "#/$defs/WorkedStep"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "schema_version",
+    "document_id",
+    "version",
+    "objective",
+    "topic",
+    "title",
+    "learning_objective",
+    "prerequisites",
+    "definitions",
+    "assumptions",
+    "domain_restrictions",
+    "problem_statement",
+    "worked_steps",
+    "final_result",
+    "independent_check",
+    "metadata"
+  ],
+  "title": "InstructionalDocument",
+  "type": "object"
+}

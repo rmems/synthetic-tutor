@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 mod dialogue;
+mod document;
 mod student;
 mod teacher;
 
@@ -23,6 +24,12 @@ pub use student::{
     TeacherId, TeacherVariety, TeacherVarietyStatus, student_attempt_json_schema,
 };
 
+pub use document::{
+    CheckRecord, CheckResult, DOCUMENT_SCHEMA_VERSION, Definition, DocumentGenerator,
+    DocumentLineage, DocumentMetadata, DocumentObjective, DocumentRights, DocumentVerification,
+    FinalResult, IndependentCheck, InstructionalDocument, MAX_DOCUMENT_LIST, QaDecision, QaStatus,
+    REQUIRED_DOCUMENT_CHECKS, WorkedStep, document_json_schema,
+};
 pub use teacher::{HyperagentModel, TeacherProvenance};
 
 /// Current `schema_version` of [`Problem`].
@@ -215,7 +222,7 @@ impl Difficulty {
 /// every integer operand an earlier [`Step::EvaluatePolynomial`],
 /// [`Step::Multiply`], or [`Step::Add`] output, or a declared integer parameter.
 /// The final step's value is the claimed answer.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Step {
     /// Differentiate a polynomial (ascending-order coefficients) term by term.
@@ -251,7 +258,7 @@ pub enum Step {
 }
 
 /// A problem's answer, tagged by `kind`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Answer {
     /// An exact integer.
