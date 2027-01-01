@@ -1,0 +1,20 @@
+[package]
+name = "tutor-eval"
+description = "Frozen evaluation definitions, human QA queue, per-objective export validation, and Hugging Face publication preflight (#21)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+atomicwrites.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tempfile = "3"
+thiserror.workspace = true
+
+[lints]
+workspace = true
