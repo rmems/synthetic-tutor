@@ -1659,6 +1659,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutor-eval"
+version = "0.1.0"
+dependencies = [
+ "atomicwrites",
+ "clap",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "tutor-generate"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "objective": "cpt",
+  "version": "cpt-v1",
+  "status": "pending_inputs",
+  "pending_reason": "No verified CPT document held-out source is frozen yet; missing CPT data cannot invalidate the SFT result.",
+  "scorer_version": "cpt-rubric-v1",
+  "decoding": {
+    "temperature": 0.0,
+    "top_p": 1.0,
+    "max_new_tokens": 1024,
+    "seed": 0
+  },
+  "thresholds": {
+    "validation_loss_max": 2.5,
+    "task_accuracy_min": 0.7,
+    "unverifiable_claim_rate_max": 0.0
+  },
+  "baseline": {
+    "model": "google/gemma-4-E2B",
+    "revision": null
+  },
+  "sources": []
+}

@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "objective": "sft",
+  "version": "sft-v1",
+  "status": "ready",
+  "scorer_version": "tutoring-rubric-v1",
+  "decoding": {
+    "temperature": 0.0,
+    "top_p": 1.0,
+    "max_new_tokens": 1024,
+    "seed": 0
+  },
+  "thresholds": {
+    "diagnosis_accuracy_min": 0.75,
+    "false_correction_rate_max": 0.1,
+    "premature_answer_rate_max": 0.0,
+    "hint_progression_accuracy_min": 0.8,
+    "final_correctness_min": 0.8,
+    "followup_quality_min": 0.7
+  },
+  "baseline": {
+    "model": "google/gemma-4-E2B",
+    "revision": null
+  },
+  "sources": [
+    {
+      "path": "evals/heldout/derivative-readiness-v1.jsonl",
+      "sha256": "9bef866c1128c80c34b4505ad4e88269ee82454e432bde1686261144ed245766",
+      "split": "test",
+      "tasks": [
+        {"task_id": "derivative-readiness-v1/definition-secant", "topic": "calculus.derivatives.definition"},
+        {"task_id": "derivative-readiness-v1/definition-limit", "topic": "calculus.derivatives.definition"},
+        {"task_id": "derivative-readiness-v1/power-choice", "topic": "calculus.derivatives.power_rule"},
+        {"task_id": "derivative-readiness-v1/product", "topic": "calculus.derivatives.product_rule"},
+        {"task_id": "derivative-readiness-v1/chain", "topic": "calculus.derivatives.chain_rule"},
+        {"task_id": "derivative-readiness-v1/implicit", "topic": "calculus.derivatives.implicit_differentiation"}
+      ]
+    }
+  ]
+}

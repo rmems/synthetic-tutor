@@ -224,11 +224,32 @@ datasets/<family>/
                          generation run log (#7)
 ```
 
-Two pieces are deliberately not in this slice: assembling `DialogueRow`s
-from verified problems + raw student attempts (needs tutor-turn content —
-a teacher model or new templates), and the Hugging Face publish step
-([#21](https://github.com/rmems/synthetic-tutor/issues/21)); the
-`{split}.jsonl` + manifest layout is what a later HF export consumes.
+Assembling `DialogueRow`s from verified problems + raw student attempts (needs
+tutor-turn content — a teacher model or new templates) is still separate work.
+
+## Evaluation, QA, and Hugging Face export
+
+`crates/tutor-eval` implements the offline parts of
+[#21](https://github.com/rmems/synthetic-tutor/issues/21) for separate CPT and
+SFT tracks:
+
+- `evals/rubric.md` is the versioned scoring rubric; `evals/definitions/`
+  freezes task IDs, source hashes, scorer versions, decoding, thresholds, and
+  the named baseline for each objective.
+- `tutor-eval freeze-check` verifies the frozen definitions and rejects
+  cross-objective task/source leakage.
+- `tutor-eval qa init|record|summary` runs the deterministic human QA queue
+  with per-criterion verdicts and rates by family and objective.
+- `tutor-eval bundle` stages an immutable per-objective HF-ready bundle
+  (split JSONL, manifest, `CARD.md`, `release.json`, checksums) from a
+  `tutor-build` output.
+- `tutor-eval validate` independently verifies the bundle and rejects QA or
+  eval evidence from the other objective, family, or definition version.
+- `tutor-eval publish` preflights release readiness and HF account access,
+  recording concrete blockers instead of uploading.
+
+See [evals/README.md](evals/README.md) and
+[docs/evaluation-and-publication.md](docs/evaluation-and-publication.md).
 
 ---
 
@@ -311,7 +332,9 @@ crates/
   tutor-runlog/     append-only, hash-chained generation run log + `tutor-runlog` verify/pause CLI (#7)
   tutor-teachers/   placeholder: teacher model clients (#17)
   tutor-build/      build pipeline: checks, dedup, decontamination, frozen
-                    splits, chat-JSONL export + manifest (#8); HF export is #21
+                    splits, chat-JSONL export + manifest (#8)
+  tutor-eval/       frozen eval definitions, QA queue, per-objective HF bundle
+                    validation + publication preflight (#21)
 math-julia/         TutorMath: seeded problem generators + ZMQ REP worker
 schemas/            problem.schema.json, dialogue.schema.json, student-attempt.schema.json, run-log.schema.json (generated), taxonomy.yaml
 docs/               mission, tutor policy (v1), rights, batch cadence + run-log rules
